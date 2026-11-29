@@ -115,6 +115,27 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); out
 .menu button:hover:not(:disabled) { background: var(--panel); }
 .menu button:disabled { opacity: 0.5; cursor: default; }
 .menu-note { margin: 4px 12px 6px; font-size: 0.75rem; line-height: 1.45; color: var(--muted); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+.menu input {
+  margin: 2px 6px 6px; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--ink); color: var(--text); font: 500 0.75rem var(--mono);
+  -webkit-user-select: text; user-select: text;
+}
+/* A friend's shared progression, offered before it replaces the loop. */
+.dialog {
+  position: fixed; z-index: 31; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(360px, calc(100% - 32px)); box-sizing: border-box; padding: 20px;
+  border-radius: 16px; border: 1px solid var(--line); background: var(--ink-raised);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.dialog h2 { margin: 0; font-family: var(--display); font-size: 1.3rem; font-weight: 600; }
+.dialog .chords { margin: 0; font-family: var(--display); font-size: 1.05rem; line-height: 1.45; color: var(--amber); }
+.dialog .meta { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.dialog .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.dialog .actions button { height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-weight: 600; cursor: pointer; }
+.dialog .actions .primary { background: var(--amber); border-color: var(--amber); color: var(--on-tint); }
+#shareScrim { z-index: 30; }
 .icon {
   width: 36px; height: 36px;
   display: grid; place-items: center;
@@ -387,13 +408,16 @@ span.vchip { display: inline-flex; align-items: center; box-sizing: border-box; 
     </div>
     <div class="top-actions">
       <div class="export-wrap">
-        <button class="icon" id="exportBtn" aria-label="Export" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">
-          <svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"></path></svg>
+        <button class="icon" id="exportBtn" aria-label="Share and export" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">
+          <svg viewBox="0 0 24 24"><path d="M12 14.5V3.5M7.5 8 12 3.5 16.5 8M8 11H6v9.5h12V11h-2"></path></svg>
         </button>
         <div class="menu" id="exportMenu" hidden>
+          <button id="shareBtn">Share progression</button>
+          <input id="shareLink" readonly aria-label="Link to this progression" hidden>
+          <hr>
           <button id="midiBtn">Export MIDI</button>
           <button id="wavBtn">Export WAV</button>
-          <p class="menu-note">One time round the loop. MIDI holds the notes; WAV is the sound, ready to loop.</p>
+          <p class="menu-note">A share link opens your progression and its sound. MIDI and WAV are one time round the loop.</p>
         </div>
       </div>
       <button class="icon" id="stopBtn" aria-label="Stop" disabled>
@@ -443,6 +467,15 @@ span.vchip { display: inline-flex; align-items: center; box-sizing: border-box; 
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
+<div class="scrim" id="shareScrim" hidden></div>
+<div class="dialog" id="shareDialog" role="dialog" aria-modal="true" aria-labelledby="shareTitle" hidden>
+  <h2 id="shareTitle">A shared progression</h2>
+  <p class="chords" id="shareChords"></p>
+  <p class="meta" id="shareMeta"></p>
+  <p class="meta">Opening it replaces the loop you have now, and switches to its sound.</p>
+  <div class="actions"><button id="shareKeep">Keep mine</button><button class="primary" id="shareLoad">Open it</button></div>
+</div>
+
 <aside class="sheet" id="sheet" aria-label="Settings" hidden>
   <div class="sheet-head"><h2>Settings</h2><button class="done" id="closeSheet">Done</button></div>
 
@@ -555,8 +588,8 @@ const CHORDS = [
 const CHORD = Object.fromEntries(CHORDS.map(c => [c.id, c]));
 const chordName = c => pcName(c.root) + CHORD[c.type].symbol;
 // The name as played: a drawn bass on some other note joins it as a slash, as in Am7♭5/B.
-const chordLabel = c => {
-  const b = drawnFits(c) ? ((c.notes[0] % 12) + 12) % 12 : c.root;
+const chordLabel = (c, voices) => {
+  const b = drawnFits(c, voices) ? ((c.notes[0] % 12) + 12) % 12 : c.root;
   return chordName(c) + (b === c.root ? '' : '/' + pcName(b));
 };
 const sameChord = (a, b) => !!a && !!b && a.root === b.root && a.type === b.type;
@@ -1061,16 +1094,29 @@ function cleanChord(c) {
   }
   return out;
 }
-function loadLoop() {
-  const l = load('legato.loop');
-  if (!l || !Array.isArray(l.bars) || !l.bars.length || l.bars.length > 16) return structuredClone(STARTER);
+// A loop as saved or shared, made safe to use; null if it isn't one.
+function cleanLoop(l) {
+  if (!l || !Array.isArray(l.bars) || !l.bars.length || l.bars.length > 16) return null;
   return {
-    bpm: Math.min(220, Math.max(40, Number(l.bpm) || 72)),
+    bpm: Math.min(220, Math.max(40, Math.round(Number(l.bpm)) || 72)),
     bars: l.bars.map(b => ({ first: cleanChord(b && b.first), second: cleanChord(b && b.second), split: !!(b && b.split), at: splitAt(b || {}) })),
   };
 }
+function loadLoop() {
+  return cleanLoop(load('legato.loop')) || structuredClone(STARTER);
+}
 function loadSettings() {
-  const s = Object.assign({}, DEFAULTS, load('legato.settings') || {});
+  return cleanSettings(load('legato.settings'));
+}
+function cleanSettings(raw) {
+  const s = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
+  s.glide = clamp(Number(s.glide) || 0, 0, 10);
+  s.strum = clamp(Math.round(Number(s.strum)) || 0, 0, 300);
+  s.reverb = clamp(Math.round(Number(s.reverb)) || 0, 0, 100);
+  s.volume = Number.isFinite(Number(s.volume)) ? clamp(Number(s.volume), 0, 1) : DEFAULTS.volume;
+  s.octave = clamp(Math.round(Number(s.octave)) || 0, -2, 2);
+  if (![3, 4, 5, 6].includes(s.voices)) s.voices = DEFAULTS.voices;
+  s.smooth = s.smooth !== false;
   if (!SOUNDS[s.sound]) s.sound = DEFAULTS.sound;
   if (!SHAPE[s.shape]) s.shape = DEFAULTS.shape;
   s.cutoff = clamp(Number(s.cutoff) || CUT_HI, CUT_LO, CUT_HI);
@@ -1180,7 +1226,7 @@ function setMode(mode) {
   render();
 }
 
-const drawnFits = c => Array.isArray(c.notes) && c.notes.length === state.settings.voices + 1;
+const drawnFits = (c, voices = state.settings.voices) => Array.isArray(c.notes) && c.notes.length === voices + 1;
 
 // Every chord in the loop with the notes each voice will play. Cached until the loop
 // or the voicing settings change.
@@ -1440,7 +1486,7 @@ $('splitBtn').addEventListener('click', () => {
 });
 // Space starts and stops the loop in Loop and Draw, whatever has focus.
 const isSpace = e => e.code === 'Space' || e.key === ' ';
-const spaceIsOurs = e => state.mode !== 'play' && $('sheet').hidden && !e.metaKey && !e.ctrlKey && !e.altKey &&
+const spaceIsOurs = e => state.mode !== 'play' && $('sheet').hidden && $('shareDialog').hidden && !e.metaKey && !e.ctrlKey && !e.altKey &&
   !(e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)));
 document.addEventListener('keydown', e => {
   if (!isSpace(e) || !spaceIsOurs(e)) return;
@@ -1629,6 +1675,7 @@ $('midiBtn').addEventListener('click', exportMidi);
 $('wavBtn').addEventListener('click', exportWav);
 
 function openExport(open) {
+  if (!open) $('shareLink').hidden = true;
   $('exportMenu').hidden = !open;
   $('exportBtn').setAttribute('aria-expanded', String(open));
 }
@@ -1673,6 +1720,7 @@ function render() {
   $('stopBtn').disabled = !state.sounding && !state.looping;
   const hasLoop = computeLoop().events.length > 0;
   $('midiBtn').disabled = !hasLoop;
+  $('shareBtn').disabled = !hasLoop;
   $('wavBtn').disabled = !hasLoop || rendering;
   $('loopPanel').hidden = !loopMode;
   // Draw trades the chord pads for a bigger editor; chords are written in Loop.
@@ -2214,9 +2262,115 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+// ---------- Sharing: the whole progression, and the sound it was made with, in a link ----------
+
+// What a shared link carries besides the loop. The look and the volume stay the viewer's own.
+const SHARED_SETTINGS = ['sound', 'glide', 'strum', 'voices', 'smooth', 'reverb', 'octave', 'cutoff', 'res'];
+const SHARE_HOME = 'https://neutrinoapp.io/chordality/';
+
+function b64url(bytes) {
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function unb64url(text) {
+  const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(bin, ch => ch.charCodeAt(0));
+}
+
+function shareUrl() {
+  const set = Object.fromEntries(SHARED_SETTINGS.map(k => [k, state.settings[k]]));
+  const data = { v: 1, loop: state.loop, set };
+  // The part after # never reaches the server: the progression lives only in the link.
+  const here = /^(neutrinoapp\.io|localhost|127\.0\.0\.1)$/.test(location.hostname) && location.protocol.startsWith('http');
+  const base = here ? location.origin + location.pathname : SHARE_HOME;
+  return base + '#s=' + b64url(new TextEncoder().encode(JSON.stringify(data)));
+}
+
+function readShared(hash) {
+  const m = /^#s=([A-Za-z0-9_-]+)$/.exec(hash || '');
+  if (!m) return null;
+  try {
+    const data = JSON.parse(new TextDecoder().decode(unb64url(m[1])));
+    const loop = cleanLoop(data && data.loop);
+    if (!loop) return null;
+    const set = cleanSettings(data.set);
+    return { loop, set: Object.fromEntries(SHARED_SETTINGS.map(k => [k, set[k]])) };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function shareProgression() {
+  const url = shareUrl(), b = $('shareBtn'), field = $('shareLink');
+  const names = computeLoop().events.map(e => chordLabel(e.chord));
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Chordality', text: names.join(' · '), url });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    flash(b, 'Link copied');
+    return;
+  } catch (e) {}
+  // Neither the share sheet nor the clipboard is open to this page: show the link to copy by hand.
+  field.value = url;
+  field.hidden = false;
+  field.focus();
+  field.select();
+  flash(b, 'Copy the link below');
+}
+$('shareBtn').dataset.label = 'Share progression';
+$('shareBtn').addEventListener('click', shareProgression);
+
+let pendingShare = null;
+function offerShared(shared) {
+  pendingShare = shared;
+  const voices = shared.set.voices, chords = [];
+  shared.loop.bars.forEach(b => {
+    if (b.first) chords.push(chordLabel(b.first, voices));
+    if (b.split && b.second) chords.push(chordLabel(b.second, voices));
+  });
+  $('shareChords').textContent = chords.length ? chords.join(' · ') : 'An empty loop';
+  const n = shared.loop.bars.length;
+  $('shareMeta').textContent = `${shared.loop.bpm} BPM · ${n} bar${n === 1 ? '' : 's'} · ${SOUNDS[shared.set.sound].title}`;
+  $('shareDialog').hidden = false;
+  $('shareScrim').hidden = false;
+  $('shareLoad').focus();
+}
+function closeShared(open) {
+  const shared = pendingShare;
+  pendingShare = null;
+  $('shareDialog').hidden = true;
+  $('shareScrim').hidden = true;
+  // Reloading the page shouldn't ask again.
+  try { window.history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  if (!open || !shared) return;
+  stopLoop();
+  release();
+  changeSettings(shared.set);
+  state.loop = shared.loop;
+  state.selected = { bar: 0, half: 0 };
+  const first = shared.loop.bars[0].first;
+  if (first) state.root = first.root;
+  loopChanged();
+  if (state.mode === 'play') setMode('loop'); else render();
+}
+$('shareLoad').addEventListener('click', () => closeShared(true));
+$('shareKeep').addEventListener('click', () => closeShared(false));
+$('shareScrim').addEventListener('click', () => closeShared(false));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && pendingShare) closeShared(false); });
+window.addEventListener('hashchange', () => { const s = readShared(location.hash); if (s) offerShared(s); });
+
 applyLook();
 render();
 renderSettings();
+const sharedAtStart = readShared(location.hash);
+if (sharedAtStart) offerShared(sharedAtStart);
 requestAnimationFrame(frame);
 })();
 </script>
