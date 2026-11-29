@@ -6,6 +6,10 @@
 <title>Chordality</title>
 <meta name="description" content="Play chords that glide into each other, loop them, and export MIDI or WAV.">
 <meta name="robots" content="noindex">
+<meta property="og:title" content="Chordality">
+<meta property="og:description" content="Play chords that glide into each other, loop them, and export MIDI or WAV.">
+<meta property="og:image" content="https://neutrinoapp.io/chordality/icon-512.png">
+<meta property="og:url" content="https://neutrinoapp.io/chordality/">
 <meta name="theme-color" content="#0b0c15">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -2280,20 +2284,77 @@ function unb64url(text) {
   return Uint8Array.from(bin, ch => ch.charCodeAt(0));
 }
 
+// A shared link packs the progression into bytes, so it stays short enough for a message
+// to show as a tidy link. Sounds, chord types and voicing shapes are stored by their place
+// in SOUNDS, CHORDS and SHAPES: add new ones at the end of those lists, never in between.
+//
+// Bytes: version 2, bpm, bar count, sound, glide (hundredths, 2 bytes), strum (5 ms steps),
+// voices | smooth << 3 | (octave + 2) << 4, reverb, resonance, cutoff (0-255 on a log scale);
+// then per bar a flags byte (1 first chord, 2 split, 4 second chord, split beat << 3) and its
+// chords: root | shape << 4 (15 = none), type | 128 if notes follow, then voices + 1 notes.
+const SOUND_IDS = Object.keys(SOUNDS);
+function packLoop(loop, set) {
+  const out = [2, loop.bpm, loop.bars.length, Math.max(0, SOUND_IDS.indexOf(set.sound))];
+  const glide = Math.round(set.glide * 100);
+  out.push(glide >> 8, glide & 255, Math.round(set.strum / 5),
+    set.voices | (set.smooth ? 8 : 0) | ((set.octave + 2) << 4), set.reverb, set.res,
+    Math.round((Math.log(set.cutoff / CUT_LO) / Math.log(CUT_HI / CUT_LO)) * 255));
+  const chord = c => {
+    const shape = SHAPES.findIndex(sh => sh.id === c.shape);
+    const notes = drawnFits(c, set.voices);
+    out.push(c.root | ((shape < 0 ? 15 : shape) << 4), CHORDS.findIndex(t => t.id === c.type) | (notes ? 128 : 0));
+    if (notes) out.push(...c.notes.map(n => clamp(n, 0, 127)));
+  };
+  for (const b of loop.bars) {
+    const second = b.split && b.second;
+    out.push((b.first ? 1 : 0) | (b.split ? 2 : 0) | (second ? 4 : 0) | (splitAt(b) << 3));
+    if (b.first) chord(b.first);
+    if (second) chord(second);
+  }
+  return new Uint8Array(out);
+}
+function unpackLoop(bytes) {
+  let i = 0;
+  const next = () => { if (i >= bytes.length) throw new Error('short'); return bytes[i++]; };
+  if (next() !== 2) return null;
+  const bpm = next(), count = next(), sound = SOUND_IDS[next()] || DEFAULTS.sound;
+  const glide = ((next() << 8) | next()) / 100, strum = next() * 5, packed = next();
+  const set = {
+    sound, glide, strum, voices: packed & 7, smooth: !!(packed & 8), octave: (packed >> 4) - 2,
+    reverb: next(), res: next(), cutoff: Math.round(CUT_LO * Math.pow(CUT_HI / CUT_LO, next() / 255)),
+  };
+  const chord = () => {
+    const a = next(), b = next(), type = CHORDS[b & 127];
+    if (!type) throw new Error('type');
+    const c = { root: a & 15, type: type.id };
+    if (SHAPES[a >> 4]) c.shape = SHAPES[a >> 4].id;
+    if (b & 128) c.notes = Array.from({ length: set.voices + 1 }, next);
+    return c;
+  };
+  const bars = [];
+  for (let k = 0; k < count; k++) {
+    const f = next();
+    const first = f & 1 ? chord() : null, second = f & 4 ? chord() : null;
+    bars.push({ first, second, split: !!(f & 2), at: f >> 3 });
+  }
+  return { v: 2, loop: { bpm, bars }, set };
+}
+
 function shareUrl() {
   const set = Object.fromEntries(SHARED_SETTINGS.map(k => [k, state.settings[k]]));
-  const data = { v: 1, loop: state.loop, set };
   // The part after # never reaches the server: the progression lives only in the link.
   const here = /^(neutrinoapp\.io|localhost|127\.0\.0\.1)$/.test(location.hostname) && location.protocol.startsWith('http');
   const base = here ? location.origin + location.pathname : SHARE_HOME;
-  return base + '#s=' + b64url(new TextEncoder().encode(JSON.stringify(data)));
+  return base + '#p=' + b64url(packLoop(state.loop, set));
 }
 
+// #p= links are packed; #s= links, the first kind shared, hold the loop as JSON.
 function readShared(hash) {
-  const m = /^#s=([A-Za-z0-9_-]+)$/.exec(hash || '');
+  const m = /^#([ps])=([A-Za-z0-9_-]+)$/.exec(hash || '');
   if (!m) return null;
   try {
-    const data = JSON.parse(new TextDecoder().decode(unb64url(m[1])));
+    const bytes = unb64url(m[2]);
+    const data = m[1] === 'p' ? unpackLoop(bytes) : JSON.parse(new TextDecoder().decode(bytes));
     const loop = cleanLoop(data && data.loop);
     if (!loop) return null;
     const set = cleanSettings(data.set);
@@ -2305,10 +2366,10 @@ function readShared(hash) {
 
 async function shareProgression() {
   const url = shareUrl(), b = $('shareBtn'), field = $('shareLink');
-  const names = computeLoop().events.map(e => chordLabel(e.chord));
   if (navigator.share) {
     try {
-      await navigator.share({ title: 'Chordality', text: names.join(' · '), url });
+      // The link alone: added text would be run into it in Messages instead of a link preview.
+      await navigator.share({ url });
       return;
     } catch (e) {
       if (e && e.name === 'AbortError') return;
