@@ -408,16 +408,18 @@ span.vchip { display: inline-flex; align-items: center; box-sizing: border-box; 
     </div>
     <div class="top-actions">
       <div class="export-wrap">
-        <button class="icon" id="exportBtn" aria-label="Share and export" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">
+        <button class="icon" id="exportBtn" aria-label="Share, import and export" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">
           <svg viewBox="0 0 24 24"><path d="M12 14.5V3.5M7.5 8 12 3.5 16.5 8M8 11H6v9.5h12V11h-2"></path></svg>
         </button>
         <div class="menu" id="exportMenu" hidden>
           <button id="shareBtn">Share progression</button>
           <input id="shareLink" readonly aria-label="Link to this progression" hidden>
           <hr>
+          <button id="importBtn">Import MIDI</button>
+          <input type="file" id="importFile" accept=".mid,.midi,.zip,audio/midi,audio/x-midi" hidden>
           <button id="midiBtn">Export MIDI</button>
           <button id="wavBtn">Export WAV</button>
-          <p class="menu-note">A share link opens your progression and its sound. MIDI and WAV are one time round the loop.</p>
+          <p class="menu-note">A share link opens your progression and its sound. Import reads the chords in a MIDI file. Exports are one time round the loop.</p>
         </div>
       </div>
       <button class="icon" id="stopBtn" aria-label="Stop" disabled>
@@ -472,7 +474,7 @@ span.vchip { display: inline-flex; align-items: center; box-sizing: border-box; 
   <h2 id="shareTitle">A shared progression</h2>
   <p class="chords" id="shareChords"></p>
   <p class="meta" id="shareMeta"></p>
-  <p class="meta">Opening it replaces the loop you have now, and switches to its sound.</p>
+  <p class="meta" id="shareNote"></p>
   <div class="actions"><button id="shareKeep">Keep mine</button><button class="primary" id="shareLoad">Open it</button></div>
 </div>
 
@@ -2328,16 +2330,20 @@ $('shareBtn').dataset.label = 'Share progression';
 $('shareBtn').addEventListener('click', shareProgression);
 
 let pendingShare = null;
-function offerShared(shared) {
-  pendingShare = shared;
-  const voices = shared.set.voices, chords = [];
-  shared.loop.bars.forEach(b => {
+// Offers a loop from somewhere else (a shared link, a MIDI file) before it replaces this one.
+// `set` holds the settings that come with it.
+function offerLoop({ title, loop, set, detail, note }) {
+  pendingShare = { loop, set };
+  const voices = set.voices ?? state.settings.voices, chords = [];
+  loop.bars.forEach(b => {
     if (b.first) chords.push(chordLabel(b.first, voices));
     if (b.split && b.second) chords.push(chordLabel(b.second, voices));
   });
+  $('shareTitle').textContent = title;
   $('shareChords').textContent = chords.length ? chords.join(' · ') : 'An empty loop';
-  const n = shared.loop.bars.length;
-  $('shareMeta').textContent = `${shared.loop.bpm} BPM · ${n} bar${n === 1 ? '' : 's'} · ${SOUNDS[shared.set.sound].title}`;
+  const n = loop.bars.length;
+  $('shareMeta').textContent = [`${loop.bpm} BPM`, `${n} bar${n === 1 ? '' : 's'}`, detail].filter(Boolean).join(' · ');
+  $('shareNote').textContent = note;
   $('shareDialog').hidden = false;
   $('shareScrim').hidden = false;
   $('shareLoad').focus();
@@ -2364,7 +2370,175 @@ $('shareLoad').addEventListener('click', () => closeShared(true));
 $('shareKeep').addEventListener('click', () => closeShared(false));
 $('shareScrim').addEventListener('click', () => closeShared(false));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && pendingShare) closeShared(false); });
+function offerShared(shared) {
+  offerLoop({
+    title: 'A shared progression', loop: shared.loop, set: shared.set, detail: SOUNDS[shared.set.sound].title,
+    note: 'Opening it replaces the loop you have now, and switches to its sound.',
+  });
+}
 window.addEventListener('hashchange', () => { const s = readShared(location.hash); if (s) offerShared(s); });
+
+// ---------- MIDI import: the chords in a file, read beat by beat ----------
+
+// Notes (with start and end in beats) and the first tempo in a Standard MIDI File.
+// Drums (channel 10) are left out.
+function parseMidi(bytes) {
+  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = o => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+  if (bytes.length < 14 || tag(0) !== 'MThd') return null;
+  const tracks = d.getUint16(10), ppq = d.getUint16(12);
+  if (ppq & 0x8000 || !ppq) return null; // timed in SMPTE frames, not beats
+  const notes = [];
+  let tempo = null, p = 8 + d.getUint32(4);
+  for (let t = 0; t < tracks && p + 8 <= bytes.length; ) {
+    const len = d.getUint32(p + 4), end = Math.min(bytes.length, p + 8 + len), isTrack = tag(p) === 'MTrk';
+    let q = p + 8;
+    p = end;
+    if (!isTrack) continue;
+    t++;
+    let tick = 0, status = 0;
+    const open = new Map();
+    const vlq = () => {
+      let v = 0, b;
+      do { b = bytes[q++]; v = v * 128 + (b & 0x7f); } while (b & 0x80 && q < end);
+      return v;
+    };
+    while (q < end) {
+      tick += vlq();
+      if (bytes[q] & 0x80) status = bytes[q++];
+      else if (!status) break;
+      if (status === 0xff) {
+        const type = bytes[q++], n = vlq();
+        if (type === 0x51 && tempo === null && n >= 3) tempo = (bytes[q] << 16) | (bytes[q + 1] << 8) | bytes[q + 2];
+        q += n;
+        status = 0;
+        if (type === 0x2f) break;
+        continue;
+      }
+      if (status === 0xf0 || status === 0xf7) { q += vlq(); status = 0; continue; }
+      const kind = status & 0xf0, ch = status & 15, a = bytes[q++];
+      const v = kind === 0xc0 || kind === 0xd0 ? 0 : bytes[q++];
+      if (ch === 9 || (kind !== 0x90 && kind !== 0x80)) continue;
+      const key = ch * 128 + a;
+      if (kind === 0x90 && v > 0) {
+        if (!open.has(key)) open.set(key, []);
+        open.get(key).push(tick);
+      } else {
+        const starts = open.get(key);
+        if (starts && starts.length) notes.push({ n: a, on: starts.shift() / ppq, off: tick / ppq });
+      }
+    }
+    // A note never let go of ends with its track.
+    for (const [key, starts] of open) for (const on of starts) notes.push({ n: key % 128, on: on / ppq, off: Math.max(tick / ppq, on / ppq + 1) });
+  }
+  return { notes: notes.filter(x => x.off > x.on), bpm: tempo ? 60e6 / tempo : 120 };
+}
+
+// The chord in the app's list that best explains a set of notes (sorted low to high),
+// preferring the bass as root.
+function recognize(ns) {
+  const pcs = new Set(ns.map(n => n % 12)), bass = Math.min(...ns) % 12;
+  // When two chords explain the notes equally (Cm6 and Am7♭5), the lowest note above the bass breaks the tie.
+  const next = ns.map(n => n % 12).find(pc => pc !== bass);
+  let best = null;
+  for (let root = 0; root < 12; root++) {
+    CHORDS.forEach((c, i) => {
+      const tones = new Set(c.priority.map(x => (root + x) % 12));
+      let have = 0, extra = 0, missing = 0;
+      for (const pc of pcs) if (tones.has(pc)) have++; else extra++;
+      for (const pc of tones) if (!pcs.has(pc)) missing += pc === (root + 7) % 12 ? 0.25 : 1; // a missing fifth hardly counts
+      const score = have * 3 - extra * 5 - missing * 2 + (root === bass ? 1.5 : 0) + (root === next ? 0.3 : 0) + (pcs.has(root) ? 1 : -3) - i * 0.01;
+      if (!best || score > best.score) best = { score, root, type: c.id };
+    });
+  }
+  return best;
+}
+
+// Turns a MIDI file's notes into a loop: per bar, the chord sounding on beat 1, plus the
+// first different chord on beat 2, 3 or 4 as the bar's second half.
+function loopFromMidi(m) {
+  const { notes } = m;
+  if (!notes.length) return null;
+  const start = Math.floor(Math.min(...notes.map(x => x.on)) / 4) * 4;
+  const end = Math.max(...notes.map(x => x.off));
+  const total = Math.max(1, Math.ceil((end - start - 0.5) / 4)), count = Math.min(total, 16);
+  // A note counts for a beat if it sounds through enough of that beat's first half: a
+  // chord's tail ringing past the bar line doesn't, a short stab on the beat does.
+  const sounding = b => {
+    const out = notes.filter(x => {
+      const overlap = Math.min(x.off, b + 0.5) - Math.max(x.on, b - 0.05);
+      return overlap >= Math.min(0.2, 0.6 * (x.off - x.on));
+    }).map(x => x.n);
+    return [...new Set(out)].sort((a, b2) => a - b2);
+  };
+  const key = ns => [...new Set(ns.map(n => n % 12))].sort((a, b) => a - b).join(',');
+  const raw = [];
+  for (let i = 0; i < count; i++) {
+    const beats = [0, 1, 2, 3].map(k => sounding(start + i * 4 + k));
+    let first = beats[0].length ? beats[0] : null, second = null, at = 2;
+    for (let k = 1; k < 4; k++) {
+      if (beats[k].length && (!first || key(beats[k]) !== key(first))) { second = beats[k]; at = k; break; }
+    }
+    raw.push({ first, second, at });
+  }
+  // Enough voices for the fullest chord (up to the app's 6 above the bass). Every chord keeps its
+  // exact notes; one with fewer doubles its top note, so it sounds the same.
+  const sizes = raw.flatMap(b => [b.first, b.second]).filter(Boolean).map(ns => ns.length).filter(n => n <= 7);
+  const voices = sizes.length ? clamp(Math.max(...sizes) - 1, 3, 6) : state.settings.voices;
+  const chord = ns => {
+    if (!ns) return null;
+    const r = recognize(ns), c = { root: r.root, type: r.type };
+    if (ns.length <= voices + 1) {
+      const notes = ns.slice();
+      while (notes.length < voices + 1) notes.push(ns[ns.length - 1]);
+      c.notes = notes;
+    }
+    return c;
+  };
+  const loop = cleanLoop({
+    bpm: m.bpm,
+    bars: raw.map(b => ({ first: chord(b.first), second: chord(b.second), split: !!b.second, at: b.at })),
+  });
+  return loop && { loop, voices, cut: total > 16 };
+}
+
+// A .mid, or the .zip Chordality saves inside Claude with a .mid in it.
+async function midiFromFile(file) {
+  let bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    const d = new DataView(bytes.buffer);
+    const method = d.getUint16(8, true), size = d.getUint32(18, true);
+    const at = 30 + d.getUint16(26, true) + d.getUint16(28, true);
+    const data = bytes.subarray(at, at + size);
+    if (method === 0) bytes = data;
+    else if (method === 8 && window.DecompressionStream) {
+      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    } else return null;
+  }
+  return parseMidi(bytes);
+}
+
+$('importBtn').dataset.label = 'Import MIDI';
+$('importBtn').addEventListener('click', () => $('importFile').click());
+$('importFile').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const b = $('importBtn');
+  let m = null;
+  try { m = await midiFromFile(file); } catch (err) { m = null; }
+  if (!m) { flash(b, 'Not a MIDI file'); return; }
+  const got = loopFromMidi(m);
+  if (!got) { flash(b, 'No notes in that file'); return; }
+  openExport(false);
+  const set = got.voices !== state.settings.voices ? { voices: got.voices } : {};
+  offerLoop({
+    title: 'Import MIDI', loop: got.loop, set,
+    detail: got.cut ? 'the first 16 bars' : file.name.replace(/\.(mid|midi|zip)$/i, ''),
+    note: 'Opening it replaces the loop you have now.' + (set.voices ? ` It uses ${set.voices} voices above the bass, enough for the fullest chord.` : ''),
+  });
+});
 
 applyLook();
 render();
