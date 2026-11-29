@@ -1,0 +1,22 @@
+{
+  "name": "Chordality",
+  "short_name": "Chordality",
+  "description": "Play chords that glide into each other, loop them, and export MIDI or WAV.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0c15",
+  "theme_color": "#0b0c15",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

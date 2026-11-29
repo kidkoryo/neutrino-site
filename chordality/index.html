@@ -1,0 +1,2224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chordality</title>
+<meta name="description" content="Play chords that glide into each other, loop them, and export MIDI or WAV.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b0c15">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Chordality">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: one screen like an instrument panel. Voice trails on top, keyboard under them,
+   then the hands-on part (roots, chord pads) at thumb height. A single dark look by choice. */
+:root {
+  --ink: #0b0c15;
+  --ink-raised: #151725;
+  --panel: rgba(255, 255, 255, 0.045);
+  --line: rgba(255, 255, 255, 0.09);
+  --text: #ecebf5;
+  --muted: #9897b0;
+  --amber: #fbc76b;
+  --on-tint: #0b0c15;
+  --triad: #54e0d1;
+  --seventh: #a885ff;
+  --extended: #fa78cc;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  background: radial-gradient(120% 80% at 50% 0%, #161532 0%, var(--ink) 60%) fixed, var(--ink);
+  color: var(--text);
+  font-family: var(--ui);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+.app {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 8px 14px;
+}
+
+.top { display: flex; align-items: center; gap: 8px; }
+.brand {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 1.3rem;
+  letter-spacing: -0.02em;
+  color: var(--amber);
+  flex: 1 1 0;
+}
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  padding: 6px 11px;
+  border-radius: 7px;
+  font-weight: 500;
+  font-size: 0.9rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.seg button.on { background: var(--amber); color: var(--on-tint); }
+.top-actions { display: flex; gap: 5px; flex: 1 1 0; justify-content: flex-end; }
+@media (max-width: 400px) {
+  .top { gap: 5px; }
+  .top-actions { gap: 4px; }
+  .brand { font-size: 0.86rem; letter-spacing: -0.03em; }
+  .seg button { padding: 6px 6px; font-size: 0.8rem; }
+  .icon { width: 29px; }
+}
+.export-wrap { position: relative; }
+.menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 15;
+  width: 200px; padding: 6px;
+  border-radius: 12px; border: 1px solid var(--line);
+  background: var(--ink-raised); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.menu button {
+  text-align: left; border: 0; background: transparent;
+  padding: 10px 12px; border-radius: 8px;
+  font-size: 0.9rem; font-weight: 500; cursor: pointer;
+}
+.menu button:hover:not(:disabled) { background: var(--panel); }
+.menu button:disabled { opacity: 0.5; cursor: default; }
+.menu-note { margin: 4px 12px 6px; font-size: 0.75rem; line-height: 1.45; color: var(--muted); }
+.icon {
+  width: 36px; height: 36px;
+  display: grid; place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: pointer;
+}
+.icon:disabled { opacity: 0.35; cursor: default; }
+.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.icon .solid { fill: currentColor; stroke: none; }
+
+.lanes {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 140px;
+  border-radius: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.lanes canvas, .keys canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hint {
+  position: absolute;
+  inset: auto 0 0 0;
+  margin: 0;
+  padding: 0 18px 14px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+  pointer-events: none;
+}
+.hint strong { color: var(--text); font-weight: 600; }
+.hint.over { padding-top: 28px; background: linear-gradient(rgba(11, 12, 21, 0), rgba(11, 12, 21, 0.9) 40%); }
+#editor { touch-action: none; cursor: grab; }
+.keys { position: relative; height: 58px; flex: none; }
+
+/* Voicing: how the chord's notes are stacked. A row of chips that scrolls sideways on a phone. */
+.voicing { display: flex; align-items: center; gap: 6px; flex: none; overflow-x: auto; scrollbar-width: none; }
+.voicing::-webkit-scrollbar { display: none; }
+.voicing .label {
+  flex: none; margin: 0 2px 0 0;
+  font-size: 0.7rem; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--muted); white-space: nowrap;
+}
+.voicing .label b { color: var(--text); font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 0.82rem; }
+.vchip {
+  flex: none; height: 32px; padding: 0 11px;
+  border-radius: 9px; border: 1px solid var(--line); background: var(--panel);
+  font-size: 0.82rem; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.vchip.on { background: var(--amber); color: var(--on-tint); border-color: var(--amber); }
+.vchip:disabled { opacity: 0.3; cursor: default; }
+span.vchip { display: inline-flex; align-items: center; box-sizing: border-box; cursor: default; }
+.vchip.reset { color: var(--amber); border-color: rgba(251, 199, 107, 0.4); }
+
+.loop { display: flex; flex-direction: column; gap: 8px; }
+.loop-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.transport {
+  width: 48px; height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 199, 107, 0.35);
+  background: rgba(251, 199, 107, 0.14);
+  display: grid; place-items: center;
+  cursor: pointer;
+}
+.transport.on { background: var(--amber); color: var(--on-tint); }
+.transport svg { width: 16px; height: 16px; fill: currentColor; }
+.stepper {
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  height: 38px;
+}
+.stepper button {
+  width: 34px; height: 100%;
+  border: 0; background: transparent;
+  font-size: 1.1rem; color: var(--muted);
+  cursor: pointer;
+}
+.stepper .val { font-family: var(--mono); font-weight: 600; font-size: 0.95rem; font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: right; }
+.stepper .unit { font-size: 0.75rem; color: var(--muted); margin-left: 4px; letter-spacing: 0.04em; }
+.chip {
+  height: 38px; padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 0.85rem; font-weight: 500;
+  cursor: pointer;
+}
+.chip:disabled { opacity: 0.35; cursor: default; }
+.strip {
+  display: flex; gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.strip::-webkit-scrollbar { display: none; }
+.bar { position: relative; flex: none; width: 100px; height: 56px; display: flex; gap: 3px; }
+.bar .num {
+  position: absolute; top: 4px; left: 6px;
+  font-family: var(--mono); font-size: 9px; color: var(--muted);
+  pointer-events: none;
+}
+.half {
+  flex: 1 1 0; min-width: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-weight: 500; font-size: 0.9rem;
+  padding: 10px 4px 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: pointer;
+}
+.half.empty { color: var(--muted); }
+.half.sel { border: 2px solid var(--amber); }
+.half.now { background: rgba(251, 199, 107, 0.32); }
+.bar.split { width: 150px; }
+.bar.split .half { font-size: 0.8rem; padding-inline: 2px; }
+/* The line between a split bar's halves: drag it to beat 1, 2 or 3. */
+.divider { flex: none; width: 16px; margin: 0 -8px; position: relative; z-index: 1; cursor: ew-resize; touch-action: none; }
+.divider::after {
+  content: ''; position: absolute; left: 50%; top: 12px; bottom: 8px; width: 4px; margin-left: -2px;
+  border-radius: 2px; background: var(--muted); opacity: 0.7;
+}
+.divider:hover::after, .divider.drag::after, .divider:focus-visible::after { background: var(--amber); opacity: 1; }
+.divider:focus-visible { outline: none; }
+
+.roots, .pads { display: grid; gap: 6px; }
+.roots { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pads { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pad {
+  --tint: var(--amber);
+  min-width: 0;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--tint) 30%, transparent);
+  background: color-mix(in srgb, var(--tint) 13%, transparent);
+  font-weight: 500;
+  font-size: 0.95rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 0 2px;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: transform 0.1s ease-out, background-color 0.12s;
+}
+.pad:active { transform: scale(0.96); }
+.pad.on { background: var(--tint); color: var(--on-tint); border-color: var(--tint); }
+.roots .pad { font-family: var(--display); font-weight: 600; font-size: 1rem; }
+.pads .pad { height: 46px; font-size: 0.86rem; }
+.pads .pad.long { font-size: 0.7rem; letter-spacing: -0.02em; padding: 0; }
+.pad.f0 { --tint: var(--triad); }
+.pad.f1 { --tint: var(--seventh); }
+.pad.f2 { --tint: var(--extended); }
+
+@media (min-width: 700px) {
+  .app { gap: 14px; }
+  .brand { font-size: 1.8rem; }
+  .seg button { padding: 6px 16px; }
+  .icon { width: 40px; }
+  .keys { height: 84px; }
+  .roots { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .pads { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .roots .pad { height: 44px; }
+  .pads .pad { height: 56px; font-size: 1rem; }
+  .pads .pad.long { font-size: 0.92rem; letter-spacing: 0; }
+  .bar { width: 130px; height: 62px; }
+  .bar.split { width: 190px; }
+}
+
+/* Settings: a sheet from the right on wide screens, from the bottom on phones. */
+.scrim { position: fixed; inset: 0; background: rgba(5, 5, 12, 0.55); z-index: 20; }
+.sheet {
+  position: fixed; z-index: 21;
+  right: 0; bottom: 0;
+  width: 100%; max-height: 86%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: var(--ink-raised);
+  border-top: 1px solid var(--line);
+  border-radius: 18px 18px 0 0;
+  padding: 6px max(18px, env(safe-area-inset-right, 0px)) calc(18px + env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
+  display: flex; flex-direction: column; gap: 18px;
+  animation: rise 0.22s ease-out;
+  -webkit-user-select: none; user-select: none;
+}
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+@media (min-width: 700px) {
+  .sheet {
+    top: 0; width: 340px; max-height: none;
+    border-top: 0; border-left: 1px solid var(--line); border-radius: 0;
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+    animation-name: slide;
+  }
+  @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } .pad { transition: none; } }
+.sheet-head {
+  display: flex; align-items: center; justify-content: space-between;
+  position: sticky; top: -6px; background: var(--ink-raised); padding-block: 10px 4px;
+}
+.sheet-head h2 { margin: 0; font-family: var(--display); font-size: 1.25rem; font-weight: 600; }
+.done { border: 0; background: transparent; color: var(--amber); font-weight: 600; font-size: 1rem; cursor: pointer; padding: 6px 2px; }
+.group { display: flex; flex-direction: column; gap: 10px; }
+.group-title {
+  margin: 0;
+  font-size: 0.72rem; font-weight: 600;
+  letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--muted);
+}
+/* Every sound tile the same size, however long its description. */
+.sounds { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 6px; }
+.sound-opt { display: flex; }
+.sound-opt { position: relative; }
+.sound-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.sound-opt label {
+  flex: 1; min-width: 0; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: pointer;
+}
+.sound-opt label span:first-child { font-weight: 600; }
+.sound-opt label span:last-child { font-size: 0.78rem; color: var(--muted); }
+.sound-opt input:checked + label { border-color: var(--amber); background: rgba(251, 199, 107, 0.12); }
+.sound-opt input:focus-visible + label { outline: 2px solid var(--amber); outline-offset: 2px; }
+.field { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; }
+.field label { font-weight: 500; }
+.field output { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.field input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--amber); margin: 0; }
+.choice { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.choice button {
+  height: 36px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--panel);
+  font-family: var(--mono); font-weight: 600; cursor: pointer;
+}
+.choice button.on { background: var(--amber); color: var(--on-tint); border-color: var(--amber); }
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 500; cursor: pointer; }
+.toggle input { width: 44px; height: 26px; accent-color: var(--amber); margin: 0; }
+.note { margin: 0; font-size: 0.8rem; line-height: 1.5; color: var(--muted); }
+.row { display: flex; align-items: center; justify-content: space-between; }
+.row > span { font-weight: 500; }
+.swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.swatch {
+  display: flex; flex-direction: column; gap: 5px; padding: 5px 5px 6px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--panel);
+  font-size: 0.78rem; font-weight: 500; text-align: left; cursor: pointer;
+}
+.swatch .prev { height: 30px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08); }
+.swatch.on { border-color: var(--amber); background: rgba(251, 199, 107, 0.12); }
+.choice.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choice.three button { font-family: var(--ui); font-weight: 500; }
+</style>
+<style>
+/* Full-screen from the home screen: keep clear of the notch and the home bar. */
+.app { padding-top: max(8px, env(safe-area-inset-top, 0px)); padding-bottom: max(14px, env(safe-area-inset-bottom, 0px)); }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <h1 class="brand">Chordality</h1>
+    <div class="seg" role="group" aria-label="Mode">
+      <button id="modePlay" class="on" aria-pressed="true">Play</button>
+      <button id="modeLoop" aria-pressed="false">Loop</button>
+      <button id="modeDraw" aria-pressed="false">Draw</button>
+    </div>
+    <div class="top-actions">
+      <div class="export-wrap">
+        <button class="icon" id="exportBtn" aria-label="Export" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">
+          <svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"></path></svg>
+        </button>
+        <div class="menu" id="exportMenu" hidden>
+          <button id="midiBtn">Export MIDI</button>
+          <button id="wavBtn">Export WAV</button>
+          <p class="menu-note">One time round the loop. MIDI holds the notes; WAV is the sound, ready to loop.</p>
+        </div>
+      </div>
+      <button class="icon" id="stopBtn" aria-label="Stop" disabled>
+        <svg viewBox="0 0 24 24"><rect class="solid" x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+      </button>
+      <button class="icon" id="settingsBtn" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="lanes" id="lanesBox" aria-label="Voice paths">
+    <canvas id="lanes" aria-hidden="true"></canvas>
+    <canvas id="editor" role="img" aria-label="The loop's notes, one line per voice. Drag a note up or down to move it to another note of its chord." hidden></canvas>
+    <p class="hint" id="hint">Pick a root, then tap a chord. <strong>Each colored line is one voice</strong>, sliding to the nearest note of the next chord. Tap the lit chord again to let it go.</p>
+    <p class="hint over" id="drawHint" hidden><strong>Drag a note up or down</strong> to move it to another note of its chord. The bass can go to any note, and the chord takes its name, as in Am7♭5/B. Slides land on the bar line; set their length with Glide time in Sound settings.</p>
+  </section>
+  <div class="keys"><canvas id="keys" aria-hidden="true"></canvas></div>
+
+  <div class="voicing" id="voicing" role="group" aria-label="Voicing">
+    <p class="label" id="voicingLabel">Voicing</p>
+  </div>
+
+  <section class="loop" id="loopPanel" aria-label="Loop" hidden>
+    <div class="loop-bar">
+      <button class="transport" id="playLoop" aria-label="Play loop">
+        <svg viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15l13-7.5z"></path></svg>
+      </button>
+      <div class="stepper" role="group" aria-label="Tempo">
+        <button id="bpmDown" aria-label="Slower">−</button>
+        <span class="val" id="bpmVal">72</span><span class="unit">BPM</span>
+        <button id="bpmUp" aria-label="Faster">+</button>
+      </div>
+      <div class="stepper" role="group" aria-label="Number of bars">
+        <button id="barsDown" aria-label="Fewer bars">−</button>
+        <span class="val" id="barsVal">4</span><span class="unit">BARS</span>
+        <button id="barsUp" aria-label="More bars">+</button>
+      </div>
+      <button class="chip" id="splitBtn">Split bar</button>
+      <button class="chip" id="clearBtn">Clear</button>
+    </div>
+    <div class="strip" id="strip"></div>
+  </section>
+
+  <div class="roots" id="roots" role="group" aria-label="Root note"></div>
+  <div class="pads" id="pads" role="group" aria-label="Chords"></div>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" aria-label="Settings" hidden>
+  <div class="sheet-head"><h2>Settings</h2><button class="done" id="closeSheet">Done</button></div>
+
+  <div class="group">
+    <p class="group-title">Voice</p>
+    <div class="sounds" id="soundList" role="radiogroup" aria-label="Sound"></div>
+  </div>
+
+  <div class="group">
+    <p class="group-title">Low-pass filter</p>
+    <div class="field">
+      <label for="cutoff">Cutoff</label><output id="cutoffOut" for="cutoff"></output>
+      <input type="range" id="cutoff" min="0" max="1" step="0.001">
+    </div>
+    <div class="field">
+      <label for="res">Resonance</label><output id="resOut" for="res"></output>
+      <input type="range" id="res" min="0" max="100" step="1">
+    </div>
+  </div>
+
+  <div class="group">
+    <p class="group-title">Motion</p>
+    <div class="field">
+      <label for="glide">Glide time</label><output id="glideOut" for="glide"></output>
+      <input type="range" id="glide" min="0" max="1" step="0.001">
+    </div>
+    <div class="field">
+      <label for="strum">Strum</label><output id="strumOut" for="strum"></output>
+      <input type="range" id="strum" min="0" max="300" step="5">
+    </div>
+  </div>
+
+  <div class="group">
+    <p class="group-title">Voicing</p>
+    <div class="row"><span>Voices above the bass</span></div>
+    <div class="choice" id="voiceChoice" role="group" aria-label="Voices above the bass"></div>
+    <label class="toggle" for="smooth">Smooth voice leading <input type="checkbox" id="smooth"></label>
+    <p class="note">On, each voice moves to the nearest note of the next chord. Off, every chord is stacked up from its root.</p>
+  </div>
+
+  <div class="group">
+    <p class="group-title">Look</p>
+    <div class="row"><span>Background</span></div>
+    <div class="swatches" id="bgList" role="group" aria-label="Background"></div>
+    <div class="row"><span>Line colors</span></div>
+    <div class="swatches" id="paletteList" role="group" aria-label="Line colors"></div>
+    <div class="row"><span>Glow</span></div>
+    <div class="choice three" id="glowChoice" role="group" aria-label="Glow"></div>
+  </div>
+
+  <div class="group">
+    <p class="group-title">Output</p>
+    <div class="field">
+      <label for="reverb">Reverb</label><output id="reverbOut" for="reverb"></output>
+      <input type="range" id="reverb" min="0" max="100" step="1">
+    </div>
+    <div class="field">
+      <label for="volume">Volume</label><output id="volumeOut" for="volume"></output>
+      <input type="range" id="volume" min="0" max="100" step="1">
+    </div>
+    <div class="row">
+      <span>Octave</span>
+      <div class="stepper" role="group" aria-label="Octave">
+        <button id="octDown" aria-label="Octave down">−</button>
+        <span class="val" id="octVal">0</span>
+        <button id="octUp" aria-label="Octave up">+</button>
+      </div>
+    </div>
+    <p class="note">No sound on iPhone? Turn the volume up, and if the side switch is set to silent, flip it.</p>
+  </div>
+</aside>
+
+<script>
+(() => {
+'use strict';
+
+// ---------- Music theory (ported from Theory.swift) ----------
+
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const pcName = pc => NAMES[((pc % 12) + 12) % 12];
+const midiName = m => pcName(m) + (Math.floor(m / 12) - 1);
+
+// id, symbol, pad label, tones above the root (most important first), family
+const CHORDS = [
+  ['major', '', 'maj', [4, 0, 7], 0],
+  ['minor', 'm', 'min', [3, 0, 7], 0],
+  ['diminished', 'dim', 'dim', [3, 6, 0], 0],
+  ['augmented', 'aug', 'aug', [4, 8, 0], 0],
+  ['sus2', 'sus2', 'sus2', [2, 7, 0], 0],
+  ['sus4', 'sus4', 'sus4', [5, 7, 0], 0],
+  ['six', '6', '6', [4, 9, 0, 7], 1],
+  ['minorSix', 'm6', 'm6', [3, 9, 0, 7], 1],
+  ['seven', '7', '7', [4, 10, 0, 7], 1],
+  ['majorSeven', 'maj7', 'maj7', [4, 11, 0, 7], 1],
+  ['minorSeven', 'm7', 'm7', [3, 10, 0, 7], 1],
+  ['halfDiminished', 'm7♭5', 'm7♭5', [3, 6, 10, 0], 1],
+  ['diminishedSeven', 'dim7', 'dim7', [3, 9, 6, 0], 1],
+  ['minorMajorSeven', 'm(maj7)', 'm(maj7)', [3, 11, 0, 7], 1],
+  ['sevenSus4', '7sus4', '7sus4', [5, 10, 0, 7], 1],
+  ['add9', 'add9', 'add9', [4, 14, 0, 7], 2],
+  ['minorAdd9', 'm(add9)', 'm(add9)', [3, 14, 0, 7], 2],
+  ['nine', '9', '9', [4, 10, 14, 0, 7], 2],
+  ['majorNine', 'maj9', 'maj9', [4, 11, 14, 0, 7], 2],
+  ['minorNine', 'm9', 'm9', [3, 10, 14, 0, 7], 2],
+  ['sevenSharpNine', '7♯9', '7♯9', [4, 10, 15, 0, 7], 2],
+  ['majorSevenSharpEleven', 'maj7♯11', 'maj7♯11', [4, 11, 18, 0, 7], 2],
+  ['minorEleven', 'm11', 'm11', [3, 10, 17, 14, 0, 7], 2],
+  ['thirteen', '13', '13', [4, 10, 21, 14, 0, 7], 2],
+].map(([id, symbol, pad, priority, family]) => ({ id, symbol, pad, priority, family }));
+const CHORD = Object.fromEntries(CHORDS.map(c => [c.id, c]));
+const chordName = c => pcName(c.root) + CHORD[c.type].symbol;
+// The name as played: a drawn bass on some other note joins it as a slash, as in Am7♭5/B.
+const chordLabel = c => {
+  const b = drawnFits(c) ? ((c.notes[0] % 12) + 12) % 12 : c.root;
+  return chordName(c) + (b === c.root ? '' : '/' + pcName(b));
+};
+const sameChord = (a, b) => !!a && !!b && a.root === b.root && a.type === b.type;
+
+const LOW = 50, HIGH = 84, CENTER = 66, BASS_LO = 36, BASS_HI = 49;
+
+function tones(type, count) {
+  const p = CHORD[type].priority;
+  if (p.length >= count) return p.slice(0, count);
+  const rank = (i, t) => (t === 0 ? 0 : t === 7 ? 1 : 2 + i);
+  const doubling = p.map((t, i) => ({ t, i })).sort((a, b) => rank(a.i, a.t) - rank(b.i, b.t)).map(x => x.t);
+  const out = p.slice();
+  for (let i = 0; out.length < count; i++) out.push(doubling[i % doubling.length]);
+  return out;
+}
+
+function nearest(pc, pitch, lo, hi) {
+  let n = pc + 12 * Math.round((pitch - pc) / 12);
+  while (n < lo) n += 12;
+  while (n > hi) n -= 12;
+  return n;
+}
+
+function fit(voices, count) {
+  if (voices.length === count) return voices.slice();
+  const sorted = voices.slice().sort((a, b) => a - b);
+  if (sorted.length > count) return sorted.slice(0, count);
+  while (sorted.length < count) sorted.push(Math.min((sorted[sorted.length - 1] ?? 59) + 4, HIGH));
+  return sorted;
+}
+
+function permute(n, visit) {
+  const a = Array.from({ length: n }, (_, i) => i);
+  const go = k => {
+    if (k === n) { visit(a); return; }
+    for (let i = k; i < n; i++) {
+      [a[k], a[i]] = [a[i], a[k]];
+      go(k + 1);
+      [a[k], a[i]] = [a[i], a[k]];
+    }
+  };
+  go(0);
+}
+
+// Smooth: try every way of handing the chord's tones to the voices, keep the least movement.
+// Not smooth: stack the chord in close position above its root.
+function voiceChord(chord, count, smooth, prev) {
+  const t = tones(chord.type, count);
+  if (!smooth) {
+    const base = chord.root < 7 ? 60 + chord.root : 48 + chord.root;
+    const seen = {};
+    const upper = t.slice().sort((a, b) => a - b).map(x => {
+      const n = seen[x] || 0;
+      seen[x] = n + 1;
+      return base + x + 12 * n;
+    }).sort((a, b) => a - b);
+    return { bass: 36 + chord.root, upper };
+  }
+  const bass = nearest(chord.root, prev ? prev.bass : 43, BASS_LO, BASS_HI);
+  const from = fit(prev ? prev.upper : Array.from({ length: count }, (_, i) => 59 + i * 4), count);
+  const pcs = t.map(x => (chord.root + x) % 12);
+  let best = from.slice(), bestCost = Infinity;
+  const notes = new Array(count);
+  permute(count, order => {
+    let cost = 0;
+    for (let i = 0; i < count; i++) {
+      notes[i] = nearest(pcs[order[i]], from[i], LOW, HIGH);
+      cost += Math.abs(notes[i] - from[i]);
+    }
+    for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) if (notes[i] === notes[j]) cost += 5;
+    const mean = notes.reduce((s, x) => s + x, 0) / count;
+    cost += 0.25 * Math.abs(mean - CENTER);
+    if (cost < bestCost) { bestCost = cost; best = notes.slice(); }
+  });
+  return { bass, upper: best };
+}
+
+// ---------- Voicings: fixed ways of stacking a chord, as an alternative to Auto ----------
+
+// `min` is the fewest voices above the bass the shape makes sense for.
+const SHAPES = [
+  ['auto', 'Auto', 0], ['close', 'Close', 0], ['inv1', '1st inv', 0], ['inv2', '2nd inv', 0],
+  ['inv3', '3rd inv', 4], ['drop2', 'Drop 2', 3], ['drop3', 'Drop 3', 4], ['wide', 'Wide', 4],
+].map(([id, label, min]) => ({ id, label, min }));
+const SHAPE = Object.fromEntries(SHAPES.map(s => [s.id, s]));
+
+// The chord's tones as semitones above its root, sorted. Close position: everything
+// inside an octave, with doubled tones an octave up.
+function closeStack(type, count) {
+  const seen = {};
+  return tones(type, count).map(x => x % 12).sort((a, b) => a - b).map(p => {
+    const n = seen[p] || 0;
+    seen[p] = n + 1;
+    return p + 12 * n;
+  }).sort((a, b) => a - b);
+}
+
+function reshape(iv, shape) {
+  let n = iv.slice();
+  const invert = k => {
+    for (let i = 0; i < k; i++) {
+      const low = n.shift(), top = n[n.length - 1];
+      n.push(low + 12 * Math.ceil((top - low + 1) / 12));
+    }
+  };
+  // Drop the k-th note from the top down an octave.
+  const drop = k => {
+    const i = n.length - k;
+    if (i >= 0) n[i] -= 12;
+  };
+  if (shape === 'inv1') invert(1);
+  else if (shape === 'inv2') invert(2);
+  else if (shape === 'inv3') invert(3);
+  else if (shape === 'drop2') drop(2);
+  else if (shape === 'drop3') drop(3);
+  else if (shape === 'wide') { drop(2); drop(4); }
+  return n.sort((a, b) => a - b);
+}
+
+// Hands sorted notes to the voices in the order they already stand, so lines don't cross.
+function assign(sorted, prev, count) {
+  if (!prev || prev.upper.length !== count) return sorted;
+  const order = prev.upper.map((p, i) => [p, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[1]);
+  const out = new Array(count);
+  order.forEach((voice, k) => { out[voice] = sorted[k]; });
+  return out;
+}
+
+function voiceWith(chord, shape, count, smooth, prev) {
+  if (!SHAPE[shape] || shape === 'auto') return voiceChord(chord, count, smooth, prev);
+  let iv = closeStack(chord.type, count);
+  if (count >= SHAPE[shape].min) iv = reshape(iv, shape);
+  // Centred on the same middle register that Auto keeps to.
+  const mean = iv.reduce((s, x) => s + x, 0) / count;
+  const k = Math.round((CENTER - chord.root - mean) / 12);
+  const sorted = iv.map(x => chord.root + x + 12 * k);
+  const bass = smooth ? nearest(chord.root, prev ? prev.bass : 43, BASS_LO, BASS_HI) : 36 + chord.root;
+  return { bass, upper: assign(sorted, prev, count) };
+}
+
+// ---------- Synth ----------
+
+const VOICES = 7;
+const BASE_HZ = 261.6256; // C4; each voice's pitch is a detune in cents from here
+const SOUNDS = {
+  velvet: { title: 'Velvet', blurb: 'Warm detuned saws', attack: 0.15, release: 1.0, vib: 0, osc1: 'sawtooth', osc2: 'sawtooth', ratio2: 1.004, mix2: 1, cutoff: 2400, gain: 0.5 },
+  glass:  { title: 'Glass',  blurb: 'Bright, bell-like', attack: 0.01, release: 1.6, vib: 0, osc1: 'sine', osc2: 'sine', ratio2: 3, mix2: 0.22, cutoff: 9000, gain: 0.85 },
+  reed:   { title: 'Reed',   blurb: 'Hollow, woody pulse', attack: 0.03, release: 0.35, vib: 6, osc1: 'pulse', osc2: null, ratio2: 1, mix2: 0, cutoff: 1900, gain: 0.6 },
+  choir:  { title: 'Choir',  blurb: 'Slow and breathy', attack: 0.4, release: 1.4, vib: 18, osc1: 'triangle', osc2: 'sine', ratio2: 2.003, mix2: 0.3, cutoff: 1500, gain: 0.8 },
+  organ:  { title: 'Organ',  blurb: 'Drawbar sines', attack: 0.01, release: 0.12, vib: 4, osc1: 'organ', osc2: null, ratio2: 1, mix2: 0, cutoff: 7000, gain: 0.65 },
+  strings: { title: 'Strings', blurb: 'Slow bowed ensemble', attack: 0.45, release: 1.2, vib: 9, osc1: 'sawtooth', osc2: 'sawtooth', ratio2: 1.008, mix2: 0.9, cutoff: 3200, gain: 0.45 },
+  brass:  { title: 'Brass',  blurb: 'Round and punchy', attack: 0.06, release: 0.3, vib: 4, osc1: 'sawtooth', osc2: 'square', ratio2: 0.5, mix2: 0.35, cutoff: 1300, gain: 0.6 },
+  haze:   { title: 'Haze',   blurb: 'Soft, airy pad', attack: 0.8, release: 2.2, vib: 6, osc1: 'triangle', osc2: 'triangle', ratio2: 2.006, mix2: 0.5, cutoff: 2600, gain: 0.85 },
+  flute:  { title: 'Flute',  blurb: 'Breathy sine', attack: 0.08, release: 0.3, vib: 12, osc1: 'sine', osc2: 'triangle', ratio2: 2, mix2: 0.12, cutoff: 5000, gain: 0.9 },
+  chip:   { title: 'Chip',   blurb: 'Square-wave retro', attack: 0.005, release: 0.08, vib: 0, osc1: 'square', osc2: null, ratio2: 1, mix2: 0, cutoff: 6000, gain: 0.4 },
+};
+
+// The look of the voice lines: what's behind them, their colors, and how much they glow.
+const BACKGROUNDS = {
+  panel: { title: 'Slate', css: 'rgba(255, 255, 255, 0.045)' },
+  black: { title: 'Black', css: '#000' },
+  midnight: { title: 'Midnight', css: 'radial-gradient(120% 90% at 50% 115%, #22307a 0%, #0c1233 48%, #05060f 100%)' },
+  aurora: { title: 'Aurora', css: 'radial-gradient(60% 85% at 12% 0%, rgba(64, 224, 180, 0.26), transparent 70%), radial-gradient(55% 80% at 88% 10%, rgba(150, 90, 255, 0.3), transparent 70%), radial-gradient(80% 60% at 50% 120%, rgba(40, 120, 255, 0.24), transparent 70%), #06070f' },
+  ember: { title: 'Ember', css: 'radial-gradient(110% 80% at 50% 125%, rgba(255, 112, 60, 0.38), transparent 65%), linear-gradient(#120812, #1e0b15)' },
+  grid: { title: 'Grid', css: 'linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 22px 22px, linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 22px 22px, #0a0b12' },
+};
+// One color per voice, bass first.
+const PALETTES = {
+  spectrum: { title: 'Spectrum', colors: ['#ffa84d', '#54e0d1', '#66a8ff', '#a885ff', '#fa78cc', '#a8eb73', '#ff8573'] },
+  neon: { title: 'Neon', colors: ['#ff2fd0', '#00f0ff', '#39ff6a', '#fff23a', '#ff7a1a', '#8a6cff', '#ff3b5c'] },
+  ocean: { title: 'Ocean', colors: ['#1fd1c1', '#3fa9ff', '#7de2ff', '#6a86ff', '#9af5d8', '#2ee6a0', '#b4c8ff'] },
+  sunset: { title: 'Sunset', colors: ['#ff5e62', '#ff9966', '#ffc371', '#ff6fa3', '#c86bff', '#ffd9a0', '#ff8a5c'] },
+  pastel: { title: 'Pastel', colors: ['#ffb3ba', '#ffdfba', '#fff6ba', '#baffc9', '#bae1ff', '#d7baff', '#ffc8ec'] },
+  gold: { title: 'Gold', colors: ['#fbc76b', '#f7d58f', '#f2b04a', '#ffe2a8', '#e89a3c', '#fff0cc', '#d98a2b'] },
+};
+// halo: soft strokes under each line (width, opacity); core: a hot thin center; add: light adds up.
+const GLOWS = {
+  off: { title: 'Off', halo: [], core: false, add: false, dot: 0 },
+  soft: { title: 'Soft', halo: [[8, 0.18]], core: false, add: false, dot: 9 },
+  bright: { title: 'Bright', halo: [[26, 0.05], [15, 0.1], [7, 0.24]], core: true, add: true, dot: 15 },
+};
+const voiceColors = () => PALETTES[state.settings.palette].colors;
+
+// Mirrors an AudioParam's setTargetAtTime / setValueAtTime timeline, so the page can
+// know a voice's pitch and loudness at any moment (for drawing, and for gliding onward
+// from wherever a voice is mid-slide).
+class Track {
+  constructor(value) { this.initial = value; this.ev = []; }
+  last(t) {
+    let e = null;
+    for (const x of this.ev) { if (x.t <= t) e = x; else break; }
+    return e;
+  }
+  valueAt(t) {
+    const e = this.last(t);
+    if (!e) return this.initial;
+    if (e.t1 !== undefined) {
+      if (t >= e.t1) return e.target;
+      return e.v0 + (e.target - e.v0) * ease((t - e.t) / (e.t1 - e.t));
+    }
+    if (e.tau <= 0) return e.target;
+    return e.target + (e.v0 - e.target) * Math.exp(-(t - e.t) / e.tau);
+  }
+  targetAt(t) { const e = this.last(t); return e ? e.target : this.initial; }
+  to(t, target, tau, now) { this.push({ t, target, tau }, now); }
+  // An S-shaped slide that leaves at t0 and lands exactly at t1.
+  slide(t0, t1, target, now) { this.push({ t: t0, t1, target, tau: 0 }, now); }
+  push(e, now) {
+    this.ev = this.ev.filter(x => x.t < e.t);
+    e.v0 = this.valueAt(e.t);
+    this.ev.push(e);
+    while (this.ev.length > 1 && this.ev[1].t <= now) this.ev.shift();
+  }
+}
+
+const ease = u => u * u * (3 - 2 * u);
+
+function setParam(p, value, t, tau, instant) {
+  if (instant) p.setValueAtTime(value, t); else p.setTargetAtTime(value, t, tau);
+}
+
+function automate(param, t, target, tau) {
+  param.cancelScheduledValues(t);
+  if (tau <= 0) param.setValueAtTime(target, t);
+  else param.setTargetAtTime(target, t, tau);
+}
+
+const synth = {
+  ctx: null,
+  voices: [],
+  sound: 'velvet', glide: 0.8, strum: 0, octave: 0, reverb: 35, volume: 0.8, cutoff: 20000, res: 0,
+
+  init() {
+    if (this.ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    // Lets iPhone play through the silent switch where Safari supports it.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    this.build(new AC({ latencyHint: 'interactive' }));
+    return true;
+  },
+
+  // The whole instrument on one audio context: the live one, or an offline one for a WAV.
+  build(ctx) {
+    this.ctx = ctx;
+    this.voices = [];
+    this.waves = { pulse: pulseWave(ctx, 0.32), organ: ctx.createPeriodicWave(new Float32Array(5), new Float32Array([0, 1, 0.5, 0.3, 0.15])) };
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 4;
+    comp.attack.value = 0.004; comp.release.value = 0.2;
+    comp.connect(ctx.destination);
+    this.master = ctx.createGain(); this.master.connect(comp);
+    this.dry = ctx.createGain(); this.dry.connect(this.master);
+    this.wet = ctx.createGain(); this.wet.connect(this.master);
+    const verb = ctx.createConvolver(); verb.buffer = impulse(ctx, 3.2); verb.connect(this.wet);
+    this.bus = ctx.createGain(); this.bus.connect(this.dry); this.bus.connect(verb);
+    // The low-pass from the settings, on every voice together, ahead of the reverb.
+    this.lpf = ctx.createBiquadFilter(); this.lpf.type = 'lowpass'; this.lpf.connect(this.bus);
+
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 5.2;
+    this.vib = ctx.createGain(); lfo.connect(this.vib); lfo.start();
+
+    for (let i = 0; i < VOICES; i++) {
+      const v = {
+        osc1: ctx.createOscillator(), osc2: ctx.createOscillator(), mix2: ctx.createGain(),
+        filter: ctx.createBiquadFilter(), env: ctx.createGain(), level: ctx.createGain(),
+        pan: ctx.createStereoPanner ? ctx.createStereoPanner() : null,
+        pitch: new Track(0), envT: new Track(0),
+      };
+      v.filter.type = 'lowpass'; v.filter.Q.value = 0.5;
+      v.env.gain.value = 0;
+      v.osc1.connect(v.filter); v.osc2.connect(v.mix2); v.mix2.connect(v.filter);
+      v.filter.connect(v.env); v.env.connect(v.level);
+      if (v.pan) {
+        // The bass sits in the middle; the voices above fan out left and right.
+        v.pan.pan.value = i === 0 ? 0 : (i % 2 === 0 ? -1 : 1) * (0.15 + 0.12 * Math.floor((i - 1) / 2));
+        v.level.connect(v.pan); v.pan.connect(this.lpf);
+      } else {
+        v.level.connect(this.lpf);
+      }
+      this.vib.connect(v.osc1.detune); this.vib.connect(v.osc2.detune);
+      v.osc1.start(); v.osc2.start();
+      this.voices.push(v);
+    }
+    this.applySound(true); this.applyMix(true);
+  },
+
+  resume() {
+    if (this.init() && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  },
+
+  get now() { return this.ctx ? this.ctx.currentTime : 0; },
+
+  // `instant` sets values outright, for a freshly built instrument.
+  applySound(instant) {
+    if (!this.ctx) return;
+    const s = SOUNDS[this.sound], t = this.now, set = (p, x) => setParam(p, x, t, 0.02, instant);
+    this.voices.forEach((v, i) => {
+      if (this.waves[s.osc1]) v.osc1.setPeriodicWave(this.waves[s.osc1]); else v.osc1.type = s.osc1;
+      if (s.osc2) v.osc2.type = s.osc2;
+      set(v.mix2.gain, s.mix2);
+      set(v.filter.frequency, s.cutoff);
+      set(v.level.gain, (i === 0 ? 0.22 : 0.15) * s.gain);
+    });
+    set(this.vib.gain, s.vib);
+    this.applyOctave(instant);
+  },
+
+  applyMix(instant) {
+    if (!this.ctx) return;
+    const t = this.now, r = this.reverb / 100, set = (p, x) => setParam(p, x, t, 0.03, instant);
+    set(this.dry.gain, 1 - r * 0.35);
+    set(this.wet.gain, r * 1.1);
+    set(this.master.gain, this.volume);
+    set(this.lpf.frequency, this.cutoff);
+    // Resonance runs from a gentle roll-off (-3 dB) to a sharp, singing peak (18 dB).
+    set(this.lpf.Q, -3 + 0.21 * this.res);
+  },
+
+  applyOctave(instant) {
+    if (!this.ctx) return;
+    const t = this.now, hz = BASE_HZ * Math.pow(2, this.octave), ratio = SOUNDS[this.sound].ratio2;
+    const tau = Math.max(this.glide / 3, 0.02);
+    for (const v of this.voices) {
+      setParam(v.osc1.frequency, hz, t, tau, instant);
+      setParam(v.osc2.frequency, hz * ratio, t, tau, instant);
+    }
+  },
+
+  // Moves voice i to `midi`. `glide` (seconds) overrides the global glide, as drawn in Draw.
+  // land: the slide finishes at `at` (the loop, so chords sound on the beat); otherwise it
+  // starts at `at` (live playing, which can't see ahead).
+  // fresh: start on the note with no slide, cutting off anything still ringing.
+  go(i, midi, at, glide, land, fresh) {
+    const v = this.voices[i], s = SOUNDS[this.sound], now = this.now;
+    const cents = (midi - 60) * 100;
+    const g = glide ?? this.glide;
+    const t0 = Math.max(land ? at - g : at, now), t1 = Math.max(land ? at : at + g, t0);
+    const silent = v.envT.targetAt(t0) === 0 && v.envT.valueAt(t0) < 0.003;
+    if (fresh || silent) {
+      const ts = Math.max(at, now);
+      if (!silent) { v.envT.to(now, 0, 0.005, now); automate(v.env.gain, now, 0, 0.005); }
+      this.pitchTo(v, ts, ts, cents);
+      v.envT.to(ts, 1, s.attack / 3, now);
+      automate(v.env.gain, ts, 1, s.attack / 3);
+      return;
+    }
+    this.pitchTo(v, t0, t1, cents);
+    v.envT.to(t0, 1, s.attack / 3, now);
+    automate(v.env.gain, t0, 1, s.attack / 3);
+  },
+
+  pitchTo(v, t0, t1, cents) {
+    const v0 = v.pitch.valueAt(t0);
+    v.pitch.slide(t0, t1, cents, this.now);
+    for (const p of [v.osc1.detune, v.osc2.detune]) {
+      p.cancelScheduledValues(t0);
+      p.setValueAtTime(v0, t0);
+      if (t1 - t0 < 0.005) { p.setValueAtTime(cents, t0); continue; }
+      for (let k = 1; k <= 16; k++) p.linearRampToValueAtTime(v0 + (cents - v0) * ease(k / 16), t0 + ((t1 - t0) * k) / 16);
+    }
+  },
+
+  stop(i, t) {
+    const v = this.voices[i], s = SOUNDS[this.sound];
+    if (v.envT.targetAt(t) === 0 && v.envT.ev.every(e => e.t <= t)) return;
+    v.envT.to(t, 0, s.release / 3, this.now);
+    automate(v.env.gain, t, 0, s.release / 3);
+  },
+
+  // Voice 0 is the bass. Strums from the lowest target up, one `strum` apart.
+  // opts: land, fresh (see go) and maxGlide, the longest a slide may take in seconds.
+  trigger(targets, at, glides, opts = {}) {
+    if (!this.ctx) return;
+    const t = Math.max(at, this.now);
+    for (let i = 0; i < VOICES; i++) {
+      if (i >= targets.length) { this.stop(i, t); continue; }
+      let rank = 0;
+      for (let j = 0; j < targets.length; j++) if (targets[j] < targets[i] || (targets[j] === targets[i] && j < i)) rank++;
+      const g = Math.min((glides && glides[i]) ?? this.glide, opts.maxGlide ?? Infinity);
+      this.go(i, targets[i], t + rank * this.strum, g, !!opts.land, !!opts.fresh);
+    }
+  },
+
+  releaseAll() {
+    if (!this.ctx) return;
+    for (let i = 0; i < VOICES; i++) this.stop(i, this.now);
+  },
+
+  snapshot() {
+    const now = this.now;
+    return this.voices.length
+      ? this.voices.map(v => ({ p: v.pitch.valueAt(now) / 100 + 60 + 12 * this.octave, l: v.envT.valueAt(now) }))
+      : Array.from({ length: VOICES }, () => ({ p: 60, l: 0 }));
+  },
+};
+
+function pulseWave(ctx, width) {
+  const n = 64, real = new Float32Array(n), imag = new Float32Array(n);
+  for (let k = 1; k < n; k++) real[k] = (2 / (k * Math.PI)) * Math.sin(k * Math.PI * width);
+  return ctx.createPeriodicWave(real, imag);
+}
+
+function impulse(ctx, seconds) {
+  const len = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const fadeIn = Math.min(1, i / (ctx.sampleRate * 0.01));
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6) * fadeIn * 0.5;
+    }
+  }
+  return buf;
+}
+
+// ---------- Loop clock: schedules chords a little ahead on the audio clock ----------
+
+const clock = {
+  playing: false, events: [], len: 16, spb: 60 / 72,
+  anchorT: 0, anchorB: 0, scheduledB: 0, timer: null,
+  beatAt(t) { return this.anchorB + (t - this.anchorT) / this.spb; },
+  timeOf(b) { return this.anchorT + (b - this.anchorB) * this.spb; },
+  start(events, len, bpm) {
+    this.events = events; this.len = len; this.spb = 60 / bpm;
+    this.anchorT = synth.now + 0.06; this.anchorB = 0; this.scheduledB = -1e-6;
+    this.playing = true;
+    this.tick();
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.tick(), 25);
+  },
+  tick() {
+    if (!this.playing) return;
+    const horizon = this.beatAt(synth.now + 0.15);
+    if (horizon <= this.scheduledB) return;
+    // A chord lands on its beat, so its slides set off before it: it's sent when the
+    // earliest of them begins. The first chord of the first time round starts cleanly.
+    const c0 = Math.floor(Math.max(this.scheduledB, 0) / this.len), c1 = Math.floor(horizon / this.len) + 1;
+    for (let c = c0; c <= c1; c++) {
+      this.events.forEach((e, i) => {
+        const b = c * this.len + e.beat, room = e.room * this.spb;
+        const lead = Math.min(synth.glide, room);
+        const fire = Math.max(b - lead / this.spb, 0);
+        if (fire > this.scheduledB && fire <= horizon) {
+          synth.trigger(e.targets, this.timeOf(b), null, { land: true, maxGlide: room, fresh: c === 0 && i === 0 });
+        }
+      });
+    }
+    this.scheduledB = horizon;
+  },
+  setTempo(bpm) {
+    if (this.playing) { const now = synth.now; this.anchorB = this.beatAt(now); this.anchorT = now; }
+    this.spb = 60 / bpm;
+  },
+  stop() {
+    clearInterval(this.timer);
+    this.playing = false;
+    synth.releaseAll();
+  },
+  position() {
+    const b = this.beatAt(synth.now);
+    return b < 0 ? 0 : b % this.len;
+  },
+};
+
+// ---------- State ----------
+
+const DEFAULTS = {
+  sound: 'velvet', glide: 0.8, strum: 0, reverb: 35, volume: 0.8, octave: 0, voices: 4, smooth: true, shape: 'auto',
+  cutoff: 20000, res: 0, bg: 'panel', palette: 'spectrum', glow: 'soft',
+};
+const CUT_LO = 120, CUT_HI = 20000;
+const STARTER = {
+  bpm: 72,
+  bars: [
+    { first: { root: 0, type: 'majorSeven' }, second: null, split: false },
+    { first: { root: 9, type: 'minorNine' }, second: null, split: false },
+    { first: { root: 2, type: 'minorEleven' }, second: null, split: false },
+    { first: { root: 7, type: 'thirteen' }, second: null, split: false },
+  ],
+};
+
+function load(key) {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+}
+const validChord = c => c && Number.isInteger(c.root) && c.root >= 0 && c.root < 12 && CHORD[c.type];
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+// Where a split bar's second chord comes in: after beat 1, 2 or 3.
+const splitAt = b => (b.at === 1 || b.at === 3 ? b.at : 2);
+// A loop chord: root and type, plus optionally a voicing shape and notes drawn by hand
+// (bass first, one per voice).
+function cleanChord(c) {
+  if (!validChord(c)) return null;
+  const out = { root: c.root, type: c.type };
+  if (SHAPE[c.shape]) out.shape = c.shape;
+  if (Array.isArray(c.notes) && c.notes.length >= 4 && c.notes.length <= 7 && c.notes.every(Number.isFinite)) {
+    out.notes = c.notes.map(n => clamp(Math.round(n), 24, 100));
+  }
+  return out;
+}
+function loadLoop() {
+  const l = load('legato.loop');
+  if (!l || !Array.isArray(l.bars) || !l.bars.length || l.bars.length > 16) return structuredClone(STARTER);
+  return {
+    bpm: Math.min(220, Math.max(40, Number(l.bpm) || 72)),
+    bars: l.bars.map(b => ({ first: cleanChord(b && b.first), second: cleanChord(b && b.second), split: !!(b && b.split), at: splitAt(b || {}) })),
+  };
+}
+function loadSettings() {
+  const s = Object.assign({}, DEFAULTS, load('legato.settings') || {});
+  if (!SOUNDS[s.sound]) s.sound = DEFAULTS.sound;
+  if (!SHAPE[s.shape]) s.shape = DEFAULTS.shape;
+  s.cutoff = clamp(Number(s.cutoff) || CUT_HI, CUT_LO, CUT_HI);
+  s.res = clamp(Number(s.res) || 0, 0, 100);
+  if (!BACKGROUNDS[s.bg]) s.bg = DEFAULTS.bg;
+  if (!PALETTES[s.palette]) s.palette = DEFAULTS.palette;
+  if (!GLOWS[s.glow]) s.glow = DEFAULTS.glow;
+  return s;
+}
+
+const state = {
+  mode: 'play', root: 0, sounding: null,
+  settings: loadSettings(), loop: loadLoop(),
+  selected: { bar: 0, half: 0 }, looping: false,
+};
+let lastVoicing = null, previewTimer = null;
+
+function syncSynth() {
+  const s = state.settings;
+  Object.assign(synth, { sound: s.sound, glide: s.glide, strum: s.strum / 1000, octave: s.octave, reverb: s.reverb, volume: s.volume, cutoff: s.cutoff, res: s.res });
+}
+syncSynth();
+
+// ---------- Actions ----------
+
+function soundChord(chord) {
+  clearTimeout(previewTimer);
+  synth.resume();
+  const s = state.settings;
+  const v = voiceWith(chord, s.shape, s.voices, s.smooth, lastVoicing);
+  lastVoicing = v;
+  // Only a chord that follows another one slides; the first starts on its notes.
+  const fresh = !state.sounding;
+  state.sounding = chord;
+  synth.trigger([v.bass, ...v.upper], synth.now + (fresh ? 0.02 : 0), null, { fresh });
+  render();
+}
+
+function release() {
+  clearTimeout(previewTimer);
+  state.sounding = null;
+  synth.releaseAll();
+  render();
+}
+
+function releaseLater(ms) {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => { state.sounding = null; synth.releaseAll(); render(); }, ms);
+}
+
+function eventFor(slot) {
+  return computeLoop().events.find(e => e.slot.bar === slot.bar && e.slot.half === slot.half) || null;
+}
+
+// Plays a loop chord exactly as the loop will: its voicing and drawn notes.
+function previewSlot(slot) {
+  const e = eventFor(slot);
+  if (!e || state.looping) return;
+  clearTimeout(previewTimer);
+  synth.resume();
+  state.sounding = e.chord;
+  lastVoicing = { bass: e.targets[0], upper: e.targets.slice(1) };
+  synth.trigger(e.targets, synth.now + 0.02, null, { fresh: true });
+  releaseLater(1400);
+}
+
+function chordAt(slot) {
+  const bar = state.loop.bars[slot.bar];
+  if (!bar) return null;
+  return slot.half === 0 ? bar.first : bar.second;
+}
+
+function tapRoot(r) {
+  state.root = r;
+  if (state.mode === 'play' && state.sounding) soundChord({ root: r, type: state.sounding.type });
+  else render();
+}
+
+function tapChord(type) {
+  const chord = { root: state.root, type };
+  if (state.mode === 'play') {
+    if (sameChord(state.sounding, chord)) release(); else soundChord(chord);
+    return;
+  }
+  const slot = state.selected;
+  const bar = state.loop.bars[slot.bar];
+  // A new chord keeps the slot's voicing shape; hand-drawn notes belonged to the old chord.
+  const old = chordAt(slot);
+  if (old && old.shape) chord.shape = old.shape;
+  if (slot.half === 0) bar.first = chord; else bar.second = chord;
+  loopChanged();
+  previewSlot(slot);
+  // The selection stays put, so different chords can be tried in the same slot.
+  render();
+}
+
+function isActive(type) {
+  const chord = { root: state.root, type };
+  return state.mode === 'play' ? sameChord(state.sounding, chord) : sameChord(chordAt(state.selected), chord);
+}
+
+function setMode(mode) {
+  if (mode === state.mode) return;
+  // Loop and Draw share the loop, so it keeps playing between them.
+  if (mode === 'play' || state.mode === 'play') { stopLoop(); release(); }
+  state.mode = mode;
+  render();
+}
+
+const drawnFits = c => Array.isArray(c.notes) && c.notes.length === state.settings.voices + 1;
+
+// Every chord in the loop with the notes each voice will play. Cached until the loop
+// or the voicing settings change.
+let loopCache = null;
+function computeLoop() {
+  if (loopCache) return loopCache;
+  const { voices: count, smooth } = state.settings;
+  const items = [];
+  state.loop.bars.forEach((bar, i) => {
+    if (bar.first) items.push({ slot: { bar: i, half: 0 }, beat: i * 4, chord: bar.first });
+    if (bar.split && bar.second) items.push({ slot: { bar: i, half: 1 }, beat: i * 4 + splitAt(bar), chord: bar.second });
+  });
+  const len = state.loop.bars.length * 4;
+  // Voiced twice round, so the top of the loop leads smoothly out of its last chord.
+  let prev = null, events = [];
+  for (let pass = 0; pass < 2; pass++) {
+    events = items.map(it => {
+      const c = it.chord, drawn = drawnFits(c);
+      const v = drawn ? { bass: c.notes[0], upper: c.notes.slice(1) } : voiceWith(c, c.shape, count, smooth, prev);
+      prev = v;
+      const targets = [v.bass, ...v.upper];
+      return { slot: it.slot, beat: it.beat, chord: c, targets, drawn };
+    });
+  }
+  // Each chord lasts until the next one; the last runs to the end of the loop. `room` is
+  // the stretch just before a chord, in beats, which its slides in have to fit inside.
+  const n = events.length;
+  events.forEach((e, i) => {
+    e.end = i + 1 < n ? events[i + 1].beat : len;
+    e.room = i > 0 ? e.beat - events[i - 1].beat : e.beat > 0 ? e.beat : len - events[n - 1].beat;
+  });
+  return (loopCache = { events, len });
+}
+
+function buildEvents() {
+  return computeLoop().events.map(e => ({ beat: e.beat, targets: e.targets, room: e.room }));
+}
+
+// The chord's own tones, as pitch classes, for snapping dragged notes.
+function chordPcs(c) {
+  return new Set(CHORD[c.type].priority.map(x => (c.root + x) % 12));
+}
+
+function startLoop() {
+  clearTimeout(previewTimer);
+  state.sounding = null;
+  synth.resume();
+  synth.releaseAll();
+  clock.start(buildEvents(), state.loop.bars.length * 4, state.loop.bpm);
+  state.looping = true;
+  render();
+}
+
+function stopLoop() {
+  if (!state.looping) return;
+  clock.stop();
+  state.looping = false;
+  render();
+}
+
+function loopChanged() {
+  loopCache = null;
+  save('legato.loop', state.loop);
+  if (state.looping) { clock.events = buildEvents(); clock.len = state.loop.bars.length * 4; }
+}
+
+function setBars(n) {
+  n = Math.min(16, Math.max(1, n));
+  const bars = state.loop.bars;
+  while (bars.length < n) bars.push({ first: null, second: null, split: false, at: 2 });
+  bars.length = n;
+  if (state.selected.bar >= n) state.selected = { bar: n - 1, half: 0 };
+  loopChanged();
+  render();
+}
+
+function setBpm(bpm) {
+  state.loop.bpm = Math.min(220, Math.max(40, bpm));
+  clock.setTempo(state.loop.bpm);
+  loopChanged();
+  render();
+}
+
+function select(slot) {
+  state.selected = slot;
+  const chord = chordAt(slot);
+  if (chord) {
+    state.root = chord.root;
+    previewSlot(slot);
+  }
+  render();
+}
+
+// In Play the voicing applies to whatever is played next; in Loop and Draw, to the selected chord.
+function setShape(id) {
+  if (state.mode === 'play') { changeSettings({ shape: id }); render(); return; }
+  const c = chordAt(state.selected);
+  if (!c) return;
+  c.shape = id;
+  delete c.notes;
+  loopChanged();
+  previewSlot(state.selected);
+  render();
+}
+
+function resetDrawn() {
+  const c = chordAt(state.selected);
+  if (!c) return;
+  delete c.notes;
+  loopChanged();
+  previewSlot(state.selected);
+  render();
+}
+
+function changeSettings(patch) {
+  const before = state.settings;
+  const s = state.settings = Object.assign({}, before, patch);
+  save('legato.settings', s);
+  syncSynth();
+  if (s.sound !== before.sound) synth.applySound();
+  if (s.octave !== before.octave) synth.applyOctave();
+  synth.applyMix();
+  if (s.voices !== before.voices || s.smooth !== before.smooth || s.shape !== before.shape) {
+    loopCache = null;
+    if (state.sounding && state.mode === 'play') soundChord(state.sounding);
+    if (state.looping) clock.events = buildEvents();
+  }
+  applyLook();
+  renderSettings();
+  renderVoicing();
+}
+
+function applyLook() {
+  $('lanesBox').style.background = BACKGROUNDS[state.settings.bg].css;
+}
+
+// ---------- Building the controls ----------
+
+const $ = id => document.getElementById(id);
+
+// Pads act on touch-down for a quick response; keyboard presses arrive as clicks.
+function onPress(el, fn) {
+  let fromPointer = false;
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    fromPointer = true;
+    fn();
+  });
+  el.addEventListener('click', () => {
+    if (fromPointer) { fromPointer = false; return; }
+    fn();
+  });
+}
+
+// Safari only lets audio start inside a tap that has finished, so resume on those too.
+['touchend', 'click', 'keydown'].forEach(type => document.addEventListener(type, () => {
+  if (synth.ctx && synth.ctx.state !== 'running') synth.ctx.resume().catch(() => {});
+}, { passive: true }));
+
+const rootEls = [];
+for (let r = 0; r < 12; r++) {
+  const b = document.createElement('button');
+  b.className = 'pad';
+  b.textContent = pcName(r);
+  b.setAttribute('aria-label', 'Root ' + pcName(r));
+  onPress(b, () => tapRoot(r));
+  $('roots').appendChild(b);
+  rootEls.push(b);
+}
+
+const padEls = CHORDS.map(c => {
+  const b = document.createElement('button');
+  b.className = 'pad f' + c.family + (c.pad.length > 5 ? ' long' : '');
+  b.textContent = c.pad;
+  onPress(b, () => tapChord(c.id));
+  $('pads').appendChild(b);
+  return b;
+});
+
+for (const [id, s] of Object.entries(SOUNDS)) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sound-opt';
+  wrap.innerHTML = `<input type="radio" name="sound" id="sound-${id}" value="${id}"><label for="sound-${id}"><span>${s.title}</span><span>${s.blurb}</span></label>`;
+  wrap.querySelector('input').addEventListener('change', () => { changeSettings({ sound: id }); synth.resume(); });
+  $('soundList').appendChild(wrap);
+}
+
+function swatches(list, key, preview) {
+  return Object.entries(list).map(([id, item]) => {
+    const b = document.createElement('button');
+    b.className = 'swatch';
+    b.dataset.id = id;
+    const prev = document.createElement('span');
+    prev.className = 'prev';
+    prev.style.background = preview(item);
+    b.append(prev, item.title);
+    b.addEventListener('click', () => changeSettings({ [key]: id }));
+    return b;
+  });
+}
+const bgBtns = swatches(BACKGROUNDS, 'bg', it => it.css);
+$('bgList').append(...bgBtns);
+const paletteBtns = swatches(PALETTES, 'palette', it =>
+  `linear-gradient(90deg, ${it.colors.map((c, i) => `${c} ${(i * 100) / 7}% ${((i + 1) * 100) / 7}%`).join(', ')})`);
+$('paletteList').append(...paletteBtns);
+const glowBtns = Object.entries(GLOWS).map(([id, gl]) => {
+  const b = document.createElement('button');
+  b.textContent = gl.title;
+  b.dataset.id = id;
+  b.addEventListener('click', () => changeSettings({ glow: id }));
+  $('glowChoice').appendChild(b);
+  return b;
+});
+
+const voiceBtns = [3, 4, 5, 6].map(n => {
+  const b = document.createElement('button');
+  b.id = 'voices-' + n;
+  b.textContent = n;
+  b.addEventListener('click', () => changeSettings({ voices: n }));
+  $('voiceChoice').appendChild(b);
+  return b;
+});
+
+$('modePlay').addEventListener('click', () => setMode('play'));
+$('modeLoop').addEventListener('click', () => setMode('loop'));
+$('modeDraw').addEventListener('click', () => setMode('draw'));
+
+const shapeBtns = SHAPES.map(sh => {
+  const b = document.createElement('button');
+  b.className = 'vchip';
+  b.textContent = sh.label;
+  b.addEventListener('click', () => setShape(sh.id));
+  $('voicing').appendChild(b);
+  return b;
+});
+const drawnChip = document.createElement('span');
+drawnChip.className = 'vchip on';
+drawnChip.textContent = 'Drawn';
+const resetChip = document.createElement('button');
+resetChip.className = 'vchip reset';
+resetChip.textContent = 'Reset';
+resetChip.setAttribute('aria-label', 'Undo the notes drawn for this chord');
+resetChip.addEventListener('click', resetDrawn);
+$('voicing').append(drawnChip, resetChip);
+$('stopBtn').addEventListener('click', () => (state.looping ? stopLoop() : release()));
+$('playLoop').addEventListener('click', () => (state.looping ? stopLoop() : startLoop()));
+$('bpmDown').addEventListener('click', () => setBpm(state.loop.bpm - 2));
+$('bpmUp').addEventListener('click', () => setBpm(state.loop.bpm + 2));
+$('barsDown').addEventListener('click', () => setBars(state.loop.bars.length - 1));
+$('barsUp').addEventListener('click', () => setBars(state.loop.bars.length + 1));
+$('splitBtn').addEventListener('click', () => {
+  const bar = state.loop.bars[state.selected.bar];
+  bar.split = !bar.split;
+  if (!bar.split && state.selected.half === 1) state.selected = { bar: state.selected.bar, half: 0 };
+  loopChanged();
+  render();
+});
+// Space starts and stops the loop in Loop and Draw, whatever has focus.
+const isSpace = e => e.code === 'Space' || e.key === ' ';
+const spaceIsOurs = e => state.mode !== 'play' && $('sheet').hidden && !e.metaKey && !e.ctrlKey && !e.altKey &&
+  !(e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)));
+document.addEventListener('keydown', e => {
+  if (!isSpace(e) || !spaceIsOurs(e)) return;
+  e.preventDefault();
+  if (!e.repeat) (state.looping ? stopLoop : startLoop)();
+}, true);
+// A focused button would otherwise click on the key's release.
+document.addEventListener('keyup', e => { if (isSpace(e) && spaceIsOurs(e)) e.preventDefault(); }, true);
+
+$('clearBtn').addEventListener('click', () => {
+  const bar = state.loop.bars[state.selected.bar];
+  if (state.selected.half === 0) bar.first = null; else bar.second = null;
+  loopChanged();
+  render();
+});
+
+// ---------- MIDI export ----------
+
+// One pass of the loop as a Standard MIDI File: tempo, 4/4, a marker with each chord's
+// name, and every voice's note held for the length of its chord (bass included, drawn
+// notes and octave setting applied). Slides can't be written as MIDI notes, so each
+// note simply starts on its chord's beat.
+function midiBytes() {
+  const { events, len } = computeLoop();
+  if (!events.length) return null;
+  const PPQ = 480, shift = 12 * state.settings.octave, enc = new TextEncoder();
+  const vlq = n => {
+    const out = [n & 0x7f];
+    while ((n >>= 7)) out.unshift((n & 0x7f) | 0x80);
+    return out;
+  };
+  const meta = (type, data) => [0xff, type, ...vlq(data.length), ...data];
+  const list = [];
+  for (const e of events) {
+    const on = Math.round(e.beat * PPQ), off = Math.round(e.end * PPQ);
+    list.push({ tick: on, order: 1, bytes: meta(0x06, [...enc.encode(chordLabel(e.chord))]) });
+    for (const n of new Set(e.targets.map(n => clamp(n + shift, 0, 127)))) {
+      list.push({ tick: on, order: 2, bytes: [0x90, n, 92] });
+      list.push({ tick: off, order: 0, bytes: [0x80, n, 0] });
+    }
+  }
+  // Note-offs before note-ons on the same tick, so a held-over note restarts cleanly.
+  list.sort((a, b) => a.tick - b.tick || a.order - b.order);
+  const usPerBeat = Math.round(60e6 / state.loop.bpm);
+  const track = [
+    0, ...meta(0x03, [...enc.encode('Chordality')]),
+    0, ...meta(0x51, [(usPerBeat >> 16) & 255, (usPerBeat >> 8) & 255, usPerBeat & 255]),
+    0, ...meta(0x58, [4, 2, 24, 8]),
+  ];
+  let t = 0;
+  for (const ev of list) { track.push(...vlq(ev.tick - t), ...ev.bytes); t = ev.tick; }
+  track.push(...vlq(Math.max(0, len * PPQ - t)), 0xff, 0x2f, 0x00);
+  const u32 = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  return new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64, ...u32(6), 0, 0, 0, 1, PPQ >> 8, PPQ & 255,
+    0x4d, 0x54, 0x72, 0x6b, ...u32(track.length), ...track,
+  ]);
+}
+
+// A .zip holding one file, stored without compression.
+function zipOne(name, data) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 255] ^ (crc >>> 8);
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const fname = new TextEncoder().encode(name);
+  const u16 = n => [n & 255, (n >>> 8) & 255];
+  const u32 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  const common = [...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(33), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(fname.length), ...u16(0)];
+  const local = [...u32(0x04034b50), ...common, ...fname];
+  const central = [...u32(0x02014b50), ...u16(20), ...common, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(0), ...fname];
+  const end = [...u32(0x06054b50), 0, 0, 0, 0, ...u16(1), ...u16(1), ...u32(central.length), ...u32(local.length + data.length), ...u16(0)];
+  const out = new Uint8Array(local.length + data.length + central.length + end.length);
+  out.set(local);
+  out.set(data, local.length);
+  out.set(central, local.length + data.length);
+  out.set(end, local.length + data.length + central.length);
+  return out;
+}
+
+// One time round the loop as audio. The loop is played through once first and the second
+// time round is kept, so the reverb and the slide back into the first chord are already
+// there: the file loops without a seam.
+async function renderWav() {
+  const { events, len } = computeLoop();
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!events.length || !OAC) return null;
+  const rate = 44100, spb = 60 / state.loop.bpm, pass = len * spb, lead = 0.05;
+  const ctx = new OAC(2, Math.ceil((lead + 2 * pass) * rate), rate);
+  const s = Object.create(synth);
+  s.build(ctx);
+  const calls = [];
+  for (let c = 0; c < 3; c++) {
+    buildEvents().forEach((e, i) => {
+      const at = lead + (c * len + e.beat) * spb, room = e.room * spb;
+      calls.push({ fire: at - Math.min(synth.glide, room), at, room, targets: e.targets, fresh: c === 0 && i === 0 });
+    });
+  }
+  calls.sort((a, b) => a.fire - b.fire);
+  for (const k of calls) if (k.fire < lead + 2 * pass) s.trigger(k.targets, k.at, null, { land: true, maxGlide: k.room, fresh: k.fresh });
+  const buf = await ctx.startRendering();
+  return wavBytes(buf, Math.round((lead + pass) * rate), Math.round(pass * rate));
+}
+
+// 16-bit stereo PCM.
+function wavBytes(buf, start, frames) {
+  const rate = buf.sampleRate, chans = [buf.getChannelData(0), buf.getChannelData(buf.numberOfChannels > 1 ? 1 : 0)];
+  const view = new DataView(new ArrayBuffer(44 + frames * 4));
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, 36 + frames * 4, true); str(8, 'WAVE');
+  str(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 4, true); view.setUint16(32, 4, true); view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, frames * 4, true);
+  for (let i = 0, o = 44; i < frames; i++) {
+    for (const ch of chans) {
+      const x = clamp(ch[start + i] || 0, -1, 1);
+      view.setInt16(o, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+      o += 2;
+    }
+  }
+  return new Uint8Array(view.buffer);
+}
+
+let downloads = null;
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { downloads = d; }, () => {});
+
+const flashTimers = new Map();
+function flash(b, text) {
+  b.textContent = text;
+  clearTimeout(flashTimers.get(b));
+  flashTimers.set(b, setTimeout(() => { b.textContent = b.dataset.label; }, 2200));
+}
+$('midiBtn').dataset.label = 'Export MIDI';
+$('wavBtn').dataset.label = 'Export WAV';
+
+function exportName() {
+  const names = computeLoop().events.map(e => chordLabel(e.chord).replace(/♭/g, 'b').replace(/♯/g, '#').replace(/\//g, '-'));
+  let base = `Chordality ${state.loop.bpm}bpm ${names.join(' ')}`.replace(/[\\/:*?"<>|]/g, '');
+  if (base.length > 80) base = base.slice(0, 80).trim();
+  return base;
+}
+
+function saveFile(b, base, ext, mime, bytes) {
+  if (downloads) {
+    // Inside Claude only common file types can be saved, so the file travels in a .zip.
+    downloads.save({ filename: base + '.zip', data: zipOne(base + '.' + ext, bytes) }).then(
+      () => flash(b, 'Saved'),
+      err => { if (err && err.code !== 'declined') flash(b, err.code === 'rate_limited' ? 'Try again' : "Couldn't save"); },
+    );
+  } else if (!window.claude) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: base + '.' + ext });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    flash(b, 'Saved');
+  } else {
+    flash(b, 'Saving unavailable');
+  }
+}
+
+function exportMidi() {
+  const mid = midiBytes();
+  if (mid) saveFile($('midiBtn'), exportName(), 'mid', 'audio/midi', mid);
+}
+
+let rendering = false;
+async function exportWav() {
+  if (rendering) return;
+  const b = $('wavBtn');
+  rendering = true;
+  b.disabled = true;
+  clearTimeout(flashTimers.get(b));
+  b.textContent = 'Rendering…';
+  let wav = null;
+  try { wav = await renderWav(); } catch (e) { wav = null; }
+  rendering = false;
+  b.disabled = false;
+  if (wav) saveFile(b, exportName(), 'wav', 'audio/wav', wav); else flash(b, "Couldn't render");
+}
+$('midiBtn').addEventListener('click', exportMidi);
+$('wavBtn').addEventListener('click', exportWav);
+
+function openExport(open) {
+  $('exportMenu').hidden = !open;
+  $('exportBtn').setAttribute('aria-expanded', String(open));
+}
+$('exportBtn').addEventListener('click', () => openExport($('exportMenu').hidden));
+document.addEventListener('pointerdown', e => {
+  if (!$('exportMenu').hidden && !e.target.closest('.export-wrap')) openExport(false);
+});
+
+function openSheet(open) {
+  $('sheet').hidden = !open;
+  $('scrim').hidden = !open;
+  if (open) { renderSettings(); $('closeSheet').focus(); } else $('settingsBtn').focus();
+}
+$('settingsBtn').addEventListener('click', () => openSheet(true));
+$('closeSheet').addEventListener('click', () => openSheet(false));
+$('scrim').addEventListener('click', () => openSheet(false));
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('exportMenu').hidden) { openExport(false); $('exportBtn').focus(); } else if (!$('sheet').hidden) openSheet(false);
+});
+
+// Glide is squared on the slider so the short glides most chords want get most of its travel.
+$('glide').addEventListener('input', e => changeSettings({ glide: Math.round(Math.pow(+e.target.value, 2) * 1000) / 100 }));
+$('strum').addEventListener('input', e => changeSettings({ strum: +e.target.value }));
+$('reverb').addEventListener('input', e => changeSettings({ reverb: +e.target.value }));
+$('volume').addEventListener('input', e => changeSettings({ volume: +e.target.value / 100 }));
+// The cutoff slider is logarithmic, so each stretch of it covers the same musical range.
+$('cutoff').addEventListener('input', e => changeSettings({ cutoff: Math.round(CUT_LO * Math.pow(CUT_HI / CUT_LO, +e.target.value)) }));
+$('res').addEventListener('input', e => changeSettings({ res: +e.target.value }));
+$('smooth').addEventListener('change', e => changeSettings({ smooth: e.target.checked }));
+$('octDown').addEventListener('click', () => changeSettings({ octave: Math.max(-2, state.settings.octave - 1) }));
+$('octUp').addEventListener('click', () => changeSettings({ octave: Math.min(2, state.settings.octave + 1) }));
+
+// ---------- Rendering ----------
+
+function render() {
+  const loopMode = state.mode !== 'play', draw = state.mode === 'draw';
+  for (const [id, m] of [['modePlay', 'play'], ['modeLoop', 'loop'], ['modeDraw', 'draw']]) {
+    $(id).classList.toggle('on', state.mode === m);
+    $(id).setAttribute('aria-pressed', String(state.mode === m));
+  }
+  $('stopBtn').disabled = !state.sounding && !state.looping;
+  const hasLoop = computeLoop().events.length > 0;
+  $('midiBtn').disabled = !hasLoop;
+  $('wavBtn').disabled = !hasLoop || rendering;
+  $('loopPanel').hidden = !loopMode;
+  // Draw trades the chord pads for a bigger editor; chords are written in Loop.
+  $('roots').hidden = draw;
+  $('pads').hidden = draw;
+  $('lanes').hidden = draw;
+  $('editor').hidden = !draw;
+  $('hint').hidden = draw || !hintShown;
+  $('drawHint').hidden = !draw || drawHintSeen;
+  renderVoicing();
+
+  rootEls.forEach((b, r) => b.classList.toggle('on', r === state.root));
+  padEls.forEach((b, i) => {
+    const c = CHORDS[i];
+    b.classList.toggle('on', isActive(c.id));
+    b.setAttribute('aria-label', pcName(state.root) + ' ' + c.pad);
+  });
+
+  if (loopMode) renderLoop();
+}
+
+let playKey = '';
+function renderLoop() {
+  $('bpmVal').textContent = state.loop.bpm;
+  $('barsVal').textContent = state.loop.bars.length;
+  $('playLoop').classList.toggle('on', state.looping);
+  $('playLoop').setAttribute('aria-label', state.looping ? 'Stop loop' : 'Play loop');
+  $('playIcon').innerHTML = state.looping ? '<rect x="6" y="6" width="12" height="12" rx="2"></rect>' : '<path d="M7 4.5v15l13-7.5z"></path>';
+  const bar = state.loop.bars[state.selected.bar];
+  $('splitBtn').textContent = bar.split ? 'Join halves' : 'Split bar';
+  $('clearBtn').disabled = !chordAt(state.selected);
+
+  const strip = $('strip');
+  strip.textContent = '';
+  state.loop.bars.forEach((b, i) => {
+    const cell = document.createElement('div');
+    cell.className = 'bar' + (b.split ? ' split' : '');
+    const halves = b.split ? [0, 1] : [0];
+    for (const h of halves) {
+      if (h === 1) cell.appendChild(divider(b, i, cell));
+      const chord = h === 0 ? b.first : b.second;
+      const btn = document.createElement('button');
+      btn.className = 'half' + (chord ? '' : ' empty') + (state.selected.bar === i && state.selected.half === h ? ' sel' : '');
+      btn.dataset.bar = i;
+      btn.dataset.half = h;
+      btn.textContent = chord ? chordLabel(chord) : '–';
+      btn.setAttribute('aria-label', `Bar ${i + 1}${h ? ', second half' : ''}: ${chord ? chordLabel(chord) : 'empty'}`);
+      btn.addEventListener('click', () => select({ bar: i, half: h }));
+      if (b.split) btn.style.flexGrow = h === 0 ? splitAt(b) : 4 - splitAt(b);
+      cell.appendChild(btn);
+    }
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = i + 1;
+    cell.appendChild(num);
+    strip.appendChild(cell);
+  });
+  playKey = '';
+}
+
+// The handle between a split bar's halves. Dragging it (or the arrow keys) moves the second
+// chord to beat 2, 3 or 4 of the bar.
+function divider(b, i, cell) {
+  const d = document.createElement('div');
+  d.className = 'divider';
+  d.tabIndex = 0;
+  d.dataset.bar = i;
+  d.setAttribute('role', 'slider');
+  d.setAttribute('aria-label', `Bar ${i + 1}: where the second chord starts`);
+  d.setAttribute('aria-valuemin', '1');
+  d.setAttribute('aria-valuemax', '3');
+  const show = () => {
+    const at = splitAt(b);
+    d.setAttribute('aria-valuenow', String(at));
+    d.setAttribute('aria-valuetext', `beat ${at + 1}`);
+    const [first, second] = cell.querySelectorAll('.half');
+    if (first) first.style.flexGrow = at;
+    if (second) second.style.flexGrow = 4 - at;
+  };
+  const moveTo = at => {
+    at = clamp(at, 1, 3);
+    if (at === splitAt(b)) return;
+    b.at = at;
+    loopChanged();
+    show();
+  };
+  show();
+  d.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    d.setPointerCapture(e.pointerId);
+    d.classList.add('drag');
+  });
+  d.addEventListener('pointermove', e => {
+    if (!d.classList.contains('drag')) return;
+    const r = cell.getBoundingClientRect();
+    moveTo(Math.round(((e.clientX - r.left) / r.width) * 4));
+  });
+  const end = () => { if (d.classList.contains('drag')) { d.classList.remove('drag'); render(); } };
+  d.addEventListener('pointerup', end);
+  d.addEventListener('pointercancel', end);
+  d.addEventListener('keydown', e => {
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    moveTo(splitAt(b) + step);
+    render();
+    const again = $('strip').querySelector(`.divider[data-bar="${i}"]`);
+    if (again) again.focus();
+  });
+  return d;
+}
+
+function renderVoicing() {
+  const play = state.mode === 'play', count = state.settings.voices;
+  const chord = play ? null : chordAt(state.selected);
+  const drawn = !!chord && drawnFits(chord);
+  const shape = play ? state.settings.shape : chord ? chord.shape || 'auto' : null;
+  $('voicingLabel').innerHTML = play || !chord ? 'Voicing' : `Voicing <b>${chordLabel(chord)}</b>`;
+  shapeBtns.forEach((b, i) => {
+    const sh = SHAPES[i], on = !drawn && shape === sh.id;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.disabled = (!play && !chord) || count < sh.min;
+  });
+  drawnChip.hidden = !drawn;
+  resetChip.hidden = !drawn;
+}
+
+function renderSettings() {
+  const s = state.settings;
+  $('sound-' + s.sound).checked = true;
+  $('glide').value = Math.sqrt(s.glide / 10);
+  $('glideOut').textContent = s.glide.toFixed(2) + ' s';
+  $('strum').value = s.strum;
+  $('strumOut').textContent = s.strum + ' ms';
+  voiceBtns.forEach((b, i) => {
+    const on = s.voices === i + 3;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  $('smooth').checked = s.smooth;
+  $('reverb').value = s.reverb;
+  $('reverbOut').textContent = s.reverb + '%';
+  $('volume').value = Math.round(s.volume * 100);
+  $('volumeOut').textContent = Math.round(s.volume * 100) + '%';
+  $('octVal').textContent = (s.octave > 0 ? '+' : '') + s.octave;
+  $('cutoff').value = Math.log(s.cutoff / CUT_LO) / Math.log(CUT_HI / CUT_LO);
+  $('cutoffOut').textContent = s.cutoff >= CUT_HI ? 'Open' : s.cutoff < 1000 ? s.cutoff + ' Hz' : (s.cutoff / 1000).toFixed(1) + ' kHz';
+  $('res').value = s.res;
+  $('resOut').textContent = s.res + '%';
+  for (const [btns, key] of [[bgBtns, 'bg'], [paletteBtns, 'palette'], [glowBtns, 'glow']]) {
+    btns.forEach(b => { const on = b.dataset.id === s[key]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  }
+}
+
+// ---------- Drawing: voice trails and the keyboard ----------
+
+const SPAN = 6; // seconds of trail shown
+const history = [];
+
+function fitCanvas(canvas) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { g, w, h };
+}
+
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function drawLanes(snap, t) {
+  const { g, w, h } = fitCanvas($('lanes'));
+  g.clearRect(0, 0, w, h);
+  const shift = 12 * state.settings.octave, lo = 34 + shift, hi = 92 + shift;
+  const labelW = 50, plotW = w - labelW;
+  const y = p => 12 + (h - 24) * (1 - (p - lo) / (hi - lo));
+  const x = ft => plotW - ((t - ft) / SPAN) * plotW;
+
+  g.font = '500 9px "IBM Plex Mono", ui-monospace, monospace';
+  g.textBaseline = 'bottom';
+  for (let c = Math.ceil(lo / 12) * 12; c <= hi; c += 12) {
+    g.strokeStyle = 'rgba(255,255,255,0.06)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, y(c)); g.lineTo(plotW, y(c)); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.28)';
+    g.fillText(midiName(c), 8, y(c) - 3);
+  }
+  if (history.length < 2) return;
+
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const colors = voiceColors(), glow = GLOWS[state.settings.glow];
+  // Bright glow adds light where lines cross, like neon.
+  if (glow.add) g.globalCompositeOperation = 'lighter';
+  for (let v = 0; v < VOICES; v++) {
+    const color = colors[v];
+    // Drawn in runs of similar loudness, so a trail fades as its voice does.
+    let run = -1, pts = [], last = null;
+    const flush = () => {
+      if (run > 0 && pts.length > 1) {
+        const a = run / 8;
+        const strokes = [...glow.halo.map(([w, o]) => [color, w, a * o]), [color, 2.4, a]];
+        if (glow.core) strokes.push(['#ffffff', 1, a * 0.55]);
+        for (const [c, width, alpha] of strokes) {
+          g.strokeStyle = rgba(c, alpha); g.lineWidth = width;
+          g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+          g.stroke();
+        }
+      }
+    };
+    for (const f of history) {
+      const level = Math.round(Math.min(f.s[v].l, 1) * 8);
+      const pt = [x(f.t), y(f.s[v].p)];
+      if (level !== run) {
+        flush();
+        pts = last ? [last, pt] : [pt];
+        run = level;
+      } else pts.push(pt);
+      last = pt;
+    }
+    flush();
+
+    const cur = snap[v];
+    if (cur.l > 0.02) {
+      const a = Math.min(cur.l, 1), hy = y(cur.p);
+      if (glow.dot) {
+        g.fillStyle = rgba(color, (glow.add ? 0.16 : 0.22) * a);
+        g.beginPath(); g.arc(plotW, hy, glow.dot, 0, Math.PI * 2); g.fill();
+      }
+      g.fillStyle = rgba(color, a);
+      g.beginPath(); g.arc(plotW, hy, 4.5, 0, Math.PI * 2); g.fill();
+      g.font = '600 11px "IBM Plex Mono", ui-monospace, monospace';
+      g.textBaseline = 'middle';
+      g.fillText(midiName(Math.round(cur.p)), plotW + 10, hy);
+    }
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+
+const isBlack = m => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+
+function drawKeys(snap) {
+  const { g, w, h } = fitCanvas($('keys'));
+  g.clearRect(0, 0, w, h);
+  const low = 36, high = w < 560 ? 84 : 96;
+  const whites = [];
+  for (let m = low; m <= high; m++) if (!isBlack(m)) whites.push(m);
+  const kw = w / whites.length, bw = kw * 0.62, bh = h * 0.6;
+  const center = m => {
+    m = Math.min(Math.max(m, low), high);
+    let wi = whites.findIndex(x => x >= m);
+    if (wi < 0) wi = whites.length - 1;
+    return isBlack(m) ? wi * kw : (wi + 0.5) * kw;
+  };
+  const xAt = p => {
+    const f = Math.floor(p), t = p - f;
+    return center(f) * (1 - t) + center(f + 1) * t;
+  };
+  const lit = {};
+  snap.forEach((s, v) => { if (s.l > 0.05) lit[Math.round(s.p)] = rgba(voiceColors()[v], 0.25 + 0.5 * Math.min(s.l, 1)); });
+
+  const key = (x, y0, kwid, kh, r, fill, tint) => {
+    g.beginPath();
+    g.roundRect ? g.roundRect(x, y0, kwid, kh, r) : g.rect(x, y0, kwid, kh);
+    g.fillStyle = fill; g.fill();
+    if (tint) { g.fillStyle = tint; g.fill(); }
+  };
+  for (const m of whites) key(center(m) - kw / 2 + 0.75, 0, kw - 1.5, h, 4, '#e6e5ee', lit[m]);
+  for (let m = low; m <= high; m++) if (isBlack(m)) key(center(m) - bw / 2, 0, bw, bh, 3, '#1a1a24', lit[m]);
+
+  // A dot per voice that slides across the keys as it glides.
+  snap.forEach((s, v) => {
+    if (s.l <= 0.02) return;
+    const a = Math.min(s.l, 1), px = xAt(s.p), py = h * 0.82;
+    g.fillStyle = rgba(voiceColors()[v], 0.3 * a);
+    g.beginPath(); g.arc(px, py, 8, 0, Math.PI * 2); g.fill();
+    g.fillStyle = rgba(voiceColors()[v], a);
+    g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.fill();
+  });
+}
+
+function updatePlayhead() {
+  let key = '';
+  if (state.looping && state.mode !== 'play') {
+    const pos = clock.position();
+    const bi = Math.floor(pos / 4), bb = state.loop.bars[bi];
+    key = bi + ':' + (bb && pos % 4 >= splitAt(bb) ? 1 : 0);
+  }
+  if (key === playKey) return;
+  playKey = key;
+  const [bar, half] = key ? key.split(':').map(Number) : [-1, -1];
+  const strip = $('strip');
+  strip.querySelectorAll('.half').forEach(el => {
+    const b = +el.dataset.bar, hf = +el.dataset.half;
+    const split = state.loop.bars[b] && state.loop.bars[b].split;
+    el.classList.toggle('now', b === bar && (hf === half || !split));
+  });
+  const cell = strip.children[bar];
+  if (cell) {
+    const left = cell.offsetLeft - strip.offsetLeft, right = left + cell.offsetWidth;
+    if (left < strip.scrollLeft || right > strip.scrollLeft + strip.clientWidth) strip.scrollTo({ left: Math.max(0, left - 12), behavior: 'smooth' });
+  }
+}
+
+// ---------- Draw mode: the loop laid out in time, one line per voice ----------
+
+const ed = { G: null, frozen: null, drag: null };
+
+// Geometry for one page of bars: 4 on a phone, 8 on a wide screen, the page holding the
+// selected bar. The pitch range fits the loop's notes and holds still during a drag.
+function editorGeom(w, h) {
+  const { events, len } = computeLoop();
+  const perPage = w < 560 ? 4 : 8;
+  const b0 = Math.floor(state.selected.bar / perPage) * perPage * 4;
+  const b1 = Math.min(b0 + perPage * 4, len);
+  const labelW = 34, top = 20, bottom = 12;
+  const pxBeat = (w - labelW - 8) / (perPage * 4);
+  let lo, hi;
+  if (ed.frozen) ({ lo, hi } = ed.frozen);
+  else {
+    const all = events.flatMap(e => e.targets);
+    lo = all.length ? Math.min(...all) - 3 : 40;
+    hi = all.length ? Math.max(...all) + 3 : 76;
+    if (hi - lo < 24) { const mid = (hi + lo) / 2; lo = mid - 12; hi = mid + 12; }
+  }
+  const pxSemi = (h - top - bottom) / (hi - lo);
+  return {
+    events, len, b0, b1, perPage, labelW, top, pxBeat, lo, hi, pxSemi, w, h,
+    x: b => labelW + (b - b0) * pxBeat,
+    beat: px => b0 + (px - labelW) / pxBeat,
+    y: p => top + (hi - p) * pxSemi,
+  };
+}
+
+// Each chord's stretch of the loop and the chord that follows it. A voice holds its note,
+// then slides so it lands on the next chord's note exactly at the bar line. Before the
+// first chord, the last one is still ringing from the previous time round.
+function editorSpans(G) {
+  const { events, len } = G, n = events.length, spans = [];
+  if (!n) return spans;
+  const first = events[0];
+  if (first.beat > 0) spans.push({ e: events[n - 1], start: 0, end: first.beat, next: first });
+  events.forEach((e, i) => {
+    const next = i + 1 < n ? events[i + 1] : first.beat === 0 && n > 1 ? first : null;
+    spans.push({ e, start: e.beat, end: Math.min(e.end, len), next });
+  });
+  return spans;
+}
+
+// Where voice j sets off toward the next chord, in beats (the span's end if it doesn't move).
+// Every slide takes the Glide time from the settings, and lands on the bar line.
+function departure(sp, j) {
+  if (!sp.next || sp.next.targets[j] === sp.e.targets[j]) return sp.end;
+  const beats = Math.min(synth.glide / (60 / state.loop.bpm), sp.next.room);
+  return Math.max(sp.end - beats, sp.start);
+}
+
+function drawEditor() {
+  const { g, w, h } = fitCanvas($('editor'));
+  g.clearRect(0, 0, w, h);
+  const G = (ed.G = editorGeom(w, h));
+  const plotR = G.x(G.b0 + G.perPage * 4);
+
+  // Bars and beats.
+  g.font = '500 9px "IBM Plex Mono", ui-monospace, monospace';
+  g.textBaseline = 'alphabetic';
+  for (let bar = G.b0 / 4; bar * 4 < G.b1; bar++) {
+    const x0 = G.x(bar * 4);
+    if (bar % 2) { g.fillStyle = 'rgba(255,255,255,0.022)'; g.fillRect(x0, 0, 4 * G.pxBeat, h); }
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(x0, 0, 1, h);
+    g.fillStyle = 'rgba(255,255,255,0.04)';
+    for (let k = 1; k < 4; k++) g.fillRect(x0 + k * G.pxBeat, G.top - 4, 1, h);
+    g.fillStyle = 'rgba(255,255,255,0.38)';
+    g.fillText(String(bar + 1), x0 + 5, 13);
+  }
+  if (G.x(G.b1) < plotR) { g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(G.x(G.b1), 0, plotR - G.x(G.b1), h); }
+
+  // The selected chord's stretch.
+  const sel = state.selected, selBar = state.loop.bars[sel.bar];
+  const sAt = selBar ? splitAt(selBar) : 2;
+  const sb = sel.bar * 4 + (sel.half ? sAt : 0), se = sel.bar * 4 + (selBar && selBar.split && !sel.half ? sAt : 4);
+  g.fillStyle = 'rgba(251,199,107,0.07)'; g.fillRect(G.x(sb), 0, (se - sb) * G.pxBeat, h);
+  g.fillStyle = 'rgba(251,199,107,0.8)'; g.fillRect(G.x(sb), 0, (se - sb) * G.pxBeat, 2);
+
+  // Octaves down the left edge.
+  for (let c = Math.ceil(G.lo / 12) * 12; c <= G.hi; c += 12) {
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(G.labelW, G.y(c), plotR - G.labelW, 1);
+    g.fillStyle = 'rgba(255,255,255,0.3)'; g.fillText(midiName(c), 4, G.y(c) + 3);
+  }
+
+  const spans = editorSpans(G);
+  if (!spans.length) {
+    g.fillStyle = 'rgba(255,255,255,0.45)';
+    g.font = '500 13px Inter, system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('Add chords in Loop, then shape them here.', w / 2, h / 2);
+    g.textAlign = 'start';
+    return;
+  }
+
+  g.save();
+  g.beginPath(); g.rect(G.labelW, 0, plotR - G.labelW, h); g.clip();
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const visible = spans.filter(sp => sp.end > G.b0 && sp.start < G.b1);
+  const voices = spans[0].e.targets.length, drag = ed.drag;
+  for (let j = 0; j < voices; j++) {
+    const color = voiceColors()[j];
+    for (const sp of visible) {
+      const a = sp.e.targets[j], b = sp.next ? sp.next.targets[j] : a, dep = departure(sp, j);
+      const live = drag && drag.chord === sp.e.chord && drag.j === j;
+      const path = () => {
+        g.beginPath();
+        g.moveTo(G.x(sp.start), G.y(a));
+        g.lineTo(G.x(dep), G.y(a));
+        if (b !== a) for (let k = 1; k <= 20; k++) g.lineTo(G.x(dep + ((sp.end - dep) * k) / 20), G.y(a + (b - a) * ease(k / 20)));
+      };
+      path(); g.strokeStyle = rgba(color, live ? 0.3 : 0.14); g.lineWidth = live ? 12 : 8; g.stroke();
+      path(); g.strokeStyle = rgba(color, 0.95); g.lineWidth = live ? 4 : 3; g.stroke();
+    }
+  }
+  // Every chord's notes, named where they start.
+  g.font = '600 10px "IBM Plex Mono", ui-monospace, monospace';
+  g.textBaseline = 'bottom';
+  for (const sp of visible) {
+    sp.e.targets.forEach((note, j) => {
+      const color = voiceColors()[j], x0 = G.x(sp.start), y0 = G.y(note);
+      g.fillStyle = color; g.beginPath(); g.arc(x0, y0, 3, 0, Math.PI * 2); g.fill();
+      g.fillStyle = rgba(color, 0.95);
+      g.fillText(midiName(note), x0 + 6, y0 - 4);
+    });
+  }
+  if (state.looping) {
+    const pos = clock.position();
+    if (pos >= G.b0 && pos < G.b1) { g.fillStyle = 'rgba(251,199,107,0.85)'; g.fillRect(G.x(pos) - 1, 0, 2, h); }
+  }
+  g.restore();
+}
+
+function editorPoint(ev) {
+  const r = $('editor').getBoundingClientRect();
+  return { px: ev.clientX - r.left, py: ev.clientY - r.top };
+}
+
+$('editor').addEventListener('pointerdown', ev => {
+  const G = ed.G;
+  if (!G || ev.button !== 0) return;
+  const { px, py } = editorPoint(ev);
+  if (px < G.labelW) return;
+  const spans = editorSpans(G);
+  const b = G.beat(px);
+  const sp = spans.find(s => b >= s.start && b < s.end);
+  if (!sp) return;
+  let j = -1, near = 24;
+  sp.e.targets.forEach((note, k) => {
+    const d = Math.abs(G.y(note) - py);
+    if (d < near) { near = d; j = k; }
+  });
+  if (j < 0) { select(sp.e.slot); return; }
+
+  ev.preventDefault();
+  $('editor').setPointerCapture(ev.pointerId);
+  const e = sp.e;
+  state.selected = e.slot;
+  state.root = e.chord.root;
+  ed.frozen = { lo: G.lo, hi: G.hi };
+  ed.drag = { chord: e.chord, slot: e.slot, j, startY: py, startNote: e.targets[j], note: e.targets[j], pcs: j === 0 ? null : chordPcs(e.chord), moved: false };
+  if (!state.looping) {
+    // Hear the chord, then follow the dragged voice as it moves.
+    clearTimeout(previewTimer);
+    synth.resume();
+    state.sounding = e.chord;
+    synth.trigger(e.targets, synth.now + 0.02, null, { fresh: true });
+  }
+  render();
+});
+
+// The chord tone nearest to a pitch that may fall between notes; with no tones given
+// (the bass), the nearest note of any kind.
+function nearestTone(raw, pcs) {
+  let best = null;
+  for (let m = Math.floor(raw) - 7; m <= Math.ceil(raw) + 7; m++) {
+    if (m < 28 || m > 96 || (pcs && !pcs.has(((m % 12) + 12) % 12))) continue;
+    if (best === null || Math.abs(m - raw) < Math.abs(best - raw)) best = m;
+  }
+  return best;
+}
+
+$('editor').addEventListener('pointermove', ev => {
+  const d = ed.drag;
+  if (!d) return;
+  const G = ed.G, { py } = editorPoint(ev), c = d.chord;
+  // Upper notes move only to the chord's own tones; the bass moves by semitones.
+  const note = nearestTone(d.startNote + (d.startY - py) / G.pxSemi, d.pcs);
+  if (note === null || note === d.note) return;
+  d.note = note;
+  d.moved = true;
+  if (!drawnFits(c)) c.notes = eventFor(d.slot).targets.slice();
+  c.notes[d.j] = note;
+  loopChanged();
+  if (!state.looping) synth.go(d.j, note, synth.now, 0.06);
+  renderVoicing();
+});
+
+function endDrag() {
+  const d = ed.drag;
+  if (!d) return;
+  ed.drag = null;
+  ed.frozen = null;
+  if (d.moved && !drawHintSeen) { drawHintSeen = true; save('legato.drawHintSeen4', true); }
+  if (!state.looping) releaseLater(600);
+  render();
+}
+$('editor').addEventListener('pointerup', endDrag);
+$('editor').addEventListener('pointercancel', endDrag);
+
+let hintShown = true;
+let drawHintSeen = !!load('legato.drawHintSeen4');
+function frame() {
+  const t = performance.now() / 1000;
+  const snap = synth.snapshot();
+  const lastT = history.length ? history[history.length - 1].t : -1;
+  if (t - lastT >= 1 / 120) history.push({ t, s: snap });
+  while (history.length && history[0].t < t - SPAN - 0.25) history.shift();
+
+  const anyOn = snap.some(s => s.l > 0.01);
+  if (anyOn && hintShown) { $('hint').hidden = true; hintShown = false; }
+
+  if (state.mode === 'draw') drawEditor(); else drawLanes(snap, t);
+  drawKeys(snap);
+  updatePlayhead();
+  requestAnimationFrame(frame);
+}
+
+applyLook();
+render();
+renderSettings();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
